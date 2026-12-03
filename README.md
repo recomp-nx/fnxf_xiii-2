@@ -23,6 +23,7 @@ Additional improvements:
 - The Switch's buttons in the game's interface
 - Removed the popups about selecting user and mass storage device, removed mass storage device option from save menu
 - Game detects properly Final Fantasy XIII saves from my FNXF XIII port for additional content unlocked
+- Removed everything related to online functionalities from main menu and settings
 
 ## Performance
 Game on Xbox 360 already had bad performance, this release doesn't magically make it better. All prologue cutscenes run at almost locked 30 FPS with stock handheld clocks at default settings, but prologue battles drop to around 20 FPS pretty often. Game itself later drops FPS heavily (from which the heaviest on CPU is when we go outside first time with Serah, dropping to 10-20 FPS because all NPCs and monsters you see are not scripted, full AI and physics are used) so it's required to overclock CPU to as high as you can + RAM for extra FPS. With only CPU overclocked to 1963 MHz (so GPU stays at 460 MHz and RAM at 1331 MHz) you get 99% of game at 30 FPS.
