@@ -163,6 +163,7 @@ There were more DLCs released, but all of them are inside DLC Bundle Pack.
 DLC full file tree:
 ```
 switch
+└── fnxf_xiii-2
     └── dlcs
         ├── 2AC5D30890D75E7E061987E996833C807CED7C0253
             ├── identifier
