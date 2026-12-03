@@ -1,0 +1,5 @@
+Put your own default.xex and the four zone modules z0070.xex, z0130.xex, z0160.xex and z0161.xex (from your copy of
+the game for the Xbox 360, title 53510806, the disc's root) in this folder, and with them the title update's patch
+of each (default.xexp, z0070.xexp, z0130.xexp, z0160.xexp and z0161.xexp: the code is generated from the updated
+game, version 0.0.6.11), then run build_switch_batched.bat from the project root. Nothing of the game is part of
+this project.

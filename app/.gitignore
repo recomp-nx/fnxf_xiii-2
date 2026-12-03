@@ -1,0 +1,10 @@
+assets/*
+!assets/PUT_DEFAULT_XEX_HERE.txt
+generated/default/
+generated/z0070/
+generated/z0130/
+generated/z0160/
+generated/z0161/
+cache/
+codegen.log
+diag_backup/

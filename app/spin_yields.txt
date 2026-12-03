@@ -1,0 +1,12 @@
+# fnxf_xiii_2 (2026-11-10): FF XIII-2's pure polling loops (tools/pure_spins.py on the image: a load, a compare with an
+# immediate, a branch back to the load), each given a yield at its head by tools/spin_yields.py.
+828BB038  # sub_828BADA0, the vfx-qix-effect worker: waits for its barrier's count (+0x20) to be set
+828BB24C  # the same
+828BB284  # the same
+828B82F8  # sub_828B8298, the barrier's arm (replaced by fnxf_xiii_2_spin_barrier.cpp; kept for its other callers)
+828B8364  # sub_828B8310, the barrier itself (the same)
+828B8378  # the same
+825C8F4C  # sub_825C8D68
+82852A78  # sub_82852A20 (Direct3D)
+82BA21E8  # sub_82BA2170
+82BCC3F4  # sub_82BCC3C8
