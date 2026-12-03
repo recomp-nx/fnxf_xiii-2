@@ -1,0 +1,18 @@
+# Hand-written fixes for z0130.xex; each needs its evidence.
+
+[functions]
+
+# fnxf_xiii_2 (2026-11-09): code in gaps no function claims (tools/find_gaps.py on the generated code, then the gap's
+# words: non-zero, every word an instruction, not a table of pointers into the image), one function from each
+# instruction after a blr / bctr / b that no branch of the gap targets. Reached only indirectly (vtables, pointers):
+# without these the game stops at "Call to invalid or unregistered function".
+"0x8882BBF4" = { }  # unclaimed gap: an empty function (blr)
+"0x8882BC34" = { }  # unclaimed gap: an empty function (blr)
+"0x8882FF8C" = { }  # unclaimed gap: an empty function (blr)
+"0x8882FFB0" = { }  # unclaimed gap: an empty function (blr)
+"0x888469FC" = { }  # unclaimed gap: an empty function (blr)
+"0x88846A24" = { }  # unclaimed gap: an empty function (blr)
+"0x88846A50" = { }  # unclaimed gap: an empty function (blr)
+"0x88846A80" = { }  # unclaimed gap: an empty function (blr)
+"0x888584E0" = { }  # unclaimed gap: an empty function (blr)
+"0x888697A0" = { }  # unclaimed gap: code

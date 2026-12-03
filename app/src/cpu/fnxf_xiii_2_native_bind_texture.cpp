@@ -1,0 +1,24 @@
+// fnxf_xiii_2 (2026-11-18): the hook that puts the native texture + sampler bind (fnxf_xiii_2_native_bind_texture.h) in the
+// place of sub_8284F548. In the build since 2026-11-18 (it was written first without being linked).
+// Proof: tools/native_bind_texture_test (under qemu-aarch64, whole context and memory compared).
+#include "fnxf_xiii_2_native_bind_texture.h"
+
+#include <rex/cvar.h>
+#include <rex/hook.h>
+
+REXCVAR_DEFINE_BOOL(fnxf_xiii_2_native_bind_texture, true, "fnxf_xiii_2",
+                    "The D3D device's texture + sampler bind (sub_8284F548) as native code. The same stores and the "
+                    "same registers as the recompiled function")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+REX_EXTERN(__imp__sub_8284F548);
+REX_EXTERN(__imp__sub_82853030);  // the command ring's make-room function, as the recompiled code calls it
+
+extern "C" REX_FUNC(sub_8284F548) {
+  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_bind_texture);
+  if (!on) {
+    __imp__sub_8284F548(ctx, base);
+    return;
+  }
+  fnxf_xiii_2::native_bind_texture::Bind(ctx, base, __imp__sub_82853030);
+}

@@ -1,0 +1,10 @@
+# Hand-written fixes for z0160.xex; each needs its evidence.
+
+[functions]
+"0x8881446C" = { }  # target of the direct branch at 0x888144BC (codegen: target not in any function)
+
+# fnxf_xiii_2 (2026-11-09): code in gaps no function claims (tools/find_gaps.py on the generated code, then the gap's
+# words: non-zero, every word an instruction, not a table of pointers into the image), one function from each
+# instruction after a blr / bctr / b that no branch of the gap targets. Reached only indirectly (vtables, pointers):
+# without these the game stops at "Call to invalid or unregistered function".
+"0x88814418" = { }  # unclaimed gap: code
