@@ -205,7 +205,7 @@ switch
             └── white_p0000017img_e.x360.bin
 ```
 
-The first start compiles the game's shaders (over 36 000 final shaders + 26 000 intermediaries) on the console, it takes about 2 hours. Game will push additional shaders via executable on first run, it is advised to go to gameplay part, immediately close game and boot game again. You should get additional 400 shaders precompiled.
+The first start compiles the game's shaders (~19'000 default shaders + ~17'000 variant shaders + ~26'000 intermediaries) on the console, it takes about 2 hours. Game will push additional shaders via executable on first run, it is advised to go to gameplay part, immediately close game and boot game again. You should get additional 400 shaders precompiled.
 
 ## Language packs
 
