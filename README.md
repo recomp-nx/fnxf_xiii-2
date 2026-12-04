@@ -231,7 +231,7 @@ The tools in `tools/` make the parts of a pack from the game's files (extracted 
 
 1. Build with `build_switch_batched.bat`, start it on the console and let the shader pre-pass finish.
 2. Build with `pgo_generate_switch_batched.bat` and start `fnxf_xiii-2_pgo.nro` on the console.
-3. Skip intro video, start new game, skip video after 15 seconds, play normally until you get second dialogue choices, then exit the game.
+3. Skip intro video, start new game, skip video after 15 seconds, play normally (skip video mid run) until you get second dialogue choices, then exit the game.
 4. Copy the `run_*.fxpg` files from the SD card's `/switch/fnxf_xiii-2/pgo` to `pgo/` in the project's root.
 5. Build with `pgo_use_switch_o3_lto_batched.bat`. The final NRO is `out/fnxf_xiii-2/fnxf_xiii-2_o3_lto.nro`.
 
