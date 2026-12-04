@@ -30,7 +30,7 @@ Game on Xbox 360 already had bad performance, this release doesn't magically mak
 
 ## Required game files
 
-The Xbox 360 release with Title ID `53510806` and Media ID `02E81F15`, and its title update (version 0.0.6.11): the port is made for the updated game and does not work without it.
+The Xbox 360 release with Title ID `53510806` and Media ID `02E81F15`, and its Title Update 6 (so version is 0.0.6.11): the port is made for the updated game and does not work without it.
 
 Its texts are in English, German, French, Spanish and Italian. More languages through language packs, more below.
 
