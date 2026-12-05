@@ -337,7 +337,7 @@ endif()
 rexglue_switch_add_nro(fnxf_xiii_2
     NAME "FNXF XIII-2"
     AUTHOR "recomp-nx"
-    VERSION "1.0.0"
+    VERSION "1.0.1"
     ${FNXF_XIII_2_ICON_ARG}
     ${FNXF_XIII_2_ROMFS_ARG})
 
