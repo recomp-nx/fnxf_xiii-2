@@ -42,7 +42,8 @@ Steps:
   3. The post-codegen passes proven exact for the Switch (tools/post_codegen_switch.py).
   4. The Switch build: devkitA64 into out/switch, then out/fnxf_xiii-2/fnxf_xiii-2.nro.
   Then out/fnxf_xiii-2 is the SD card's /switch/fnxf_xiii-2 as the port needs it (2026-10-26): the NRO and lang/ (the
-  project's language packs, lang/*.zip), replaced by the project's at every build. The project's tex/ (the Pro
+  project's language packs, lang/*.zip), replaced by the project's at every build; since 2026-12-05 also shaders/ (the
+  release's shader lists) and assets/fnxf_xiii_2_hashes.txt (the boot menu's Check game files). The project's tex/ (the Pro
   Controller picture) is inside the NRO, in its romfs (2026-11-06). Copy it to the SD card's /switch (the game's files, shaders and saves
   there are not touched).
 
@@ -84,8 +85,12 @@ APP = os.path.join(ROOT, 'app')
 SDK = os.path.join(ROOT, 'sdk')
 OUT = os.path.join(ROOT, 'out')
 SD_OUT = os.path.join(OUT, 'fnxf_xiii-2')        # fnxf_xiii_2 (2026-10-26): /switch/fnxf_xiii-2 on the SD card
-SD_FOLDERS = ('lang',)                         # the project's folders copied there with the NRO (fnxf_xiii_2, 2026-11-06:
-                                               # tex/ is in the NRO's romfs now, app/CMakeLists.txt)
+SD_FOLDERS = ('lang', 'shaders')              # the project's folders copied there with the NRO (fnxf_xiii_2, 2026-11-06:
+                                               # tex/ is in the NRO's romfs now, app/CMakeLists.txt; 2026-12-05: shaders/,
+                                               # the release's shader lists)
+# fnxf_xiii_2 (2026-12-05): the project's files copied there one by one, into folders that also hold the player's files
+# (assets/: the game's files): assets/fnxf_xiii_2_hashes.txt, the list the boot menu's "Check game files" reads.
+SD_FILES = (os.path.join('assets', 'fnxf_xiii_2_hashes.txt'),)
 HOST_BUILD = os.path.join(OUT, 'host')
 HOST_BIN = os.path.join(HOST_BUILD, 'bin')
 SWITCH_BUILD = os.path.join(OUT, 'switch')
@@ -840,6 +845,12 @@ def build_switch(dkp, jobs, configure_only=False, pgo='', opt='', lto=False, por
         if os.path.isdir(src):
             shutil.copytree(src, dst)
             print('%s -> %s (%d files)' % (name, dst, sum(len(f) for _, _, f in os.walk(dst))))
+    for name in SD_FILES:
+        src, dst = os.path.join(ROOT, name), os.path.join(SD_OUT, name)
+        if os.path.isfile(src):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(src, dst)
+            print('%s -> %s' % (name, dst))
     print('\nDone: %s (%.1f MB)' % (final, os.path.getsize(final) / 1048576.0))
 
 
