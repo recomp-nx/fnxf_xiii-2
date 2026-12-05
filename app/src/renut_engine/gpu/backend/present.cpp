@@ -207,7 +207,7 @@ void PrepareGameGammaLocked(VideoState &s) {
                            0, 0, 0, nullptr);
     cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
                   plume::RenderTextureBarrier(g_gamma.texture.get(), plume::RenderTextureLayout::SHADER_READ));
-    if (g_gamma.uploaded != version) {
+    if (g_gamma.uploaded != version && REXCVAR_GET(log_diagnostics)) {  // fnxf_xiii_2 (2026-12-04): the line only with it
       REXLOG_INFO("[renut] game gamma ramp applied (fnxf_xiii_2_renut_game_gamma): [0]={}/{}/{} [64]={}/{}/{} [128]={}/{}/{} "
                   "[255]={}/{}/{}", ramp[0], ramp[256], ramp[512], ramp[64], ramp[320], ramp[576], ramp[128], ramp[384],
                   ramp[640], ramp[255], ramp[511], ramp[767]);

@@ -57,6 +57,7 @@ REXCVAR_DEFINE_INT32(fnxf_xiii_2_diag_drs_fixed, 0, "Game/Diagnostics",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DECLARE(bool, fnxf_xiii_2_test_scene_output);  // cpu/fnxf_xiii_2_render_resolution.cpp
+REXCVAR_DECLARE(bool, log_diagnostics);  // fnxf_xiii_2 (2026-12-04): the [drs] lines only with it (sdk/src/system/xobject.cpp)
 
 namespace fnxf_xiii_2 {
 uint32_t RenderHeight();  // cpu/fnxf_xiii_2_render_resolution.cpp
@@ -193,7 +194,7 @@ void Init() {
         g.mode[d] = RangeOf(h, h, REXCVAR_GET(fnxf_xiii_2_drs) != 0 ? REXCVAR_GET(fnxf_xiii_2_drs_min) : 0, low[d]);
       g.mode[d].on = g.mode[d].on && able;
     }
-    if (able && !g.fixed && !cm::HasPages())
+    if (able && !g.fixed && !cm::HasPages() && REXCVAR_GET(log_diagnostics))
       REXLOG_INFO("[drs] no pages of settings (console_mode.h): the options', the same in both modes");
     g.levels = std::max(g.mode[0].bottom, g.mode[1].bottom);
     g.min_m = std::min(low[0], low[1]);
@@ -201,7 +202,7 @@ void Init() {
     g.docked.store(docked, std::memory_order_relaxed);
     g.on.store(g.mode[docked].on, std::memory_order_relaxed);
     g.level.store(g.fixed ? g.levels : g.mode[docked].top, std::memory_order_relaxed);
-    if (g.mode[0].on || g.mode[1].on) {
+    if ((g.mode[0].on || g.mode[1].on) && REXCVAR_GET(log_diagnostics)) {
       for (int d = 0; d < 2; ++d) {
         const ModeRange &r = g.mode[d];
         if (!r.on)
@@ -303,10 +304,11 @@ void DrsFrameStartLocked() {
       const ModeRange &r = g.mode[docked];
       if (g.on.exchange(r.on, std::memory_order_relaxed) != r.on)
         BumpSurfaceEpochLocked();
-      if (r.on)
+      const bool log = REXCVAR_GET(log_diagnostics);
+      if (log && r.on)
         REXLOG_INFO("[drs] {}: {} to {} lines", docked ? "docked" : "handheld", 9 * LevelM(r.bottom),
                     9 * LevelM(r.top));
-      else if (g.mode[0].on || g.mode[1].on)
+      else if (log && (g.mode[0].on || g.mode[1].on))
         REXLOG_INFO("[drs] {}: no dynamic resolution", docked ? "docked" : "handheld");
     }
   }
@@ -336,7 +338,7 @@ void DrsFrameStartLocked() {
     if (left > 0 && g_drs_dump_countdown.fetch_sub(1, std::memory_order_relaxed) == 1)
       g_drs_dump_due.store(true, std::memory_order_relaxed);
   }
-  if (was != g.gameplay && g.changes < 400)
+  if (was != g.gameplay && g.changes < 400 && REXCVAR_GET(log_diagnostics))
     REXLOG_INFO("[drs] {} ({} geometry draws, {} others)",
                 g.gameplay ? "3D gameplay: dynamic resolution on" : "not 3D gameplay: full resolution", scene_draws,
                 other_draws);
@@ -347,7 +349,7 @@ void DrsFrameStartLocked() {
   const int m = LevelM(level);
   g_drs_factor = float(m) / float(g.big_m);
   if (level != g.applied) {
-    if (g.applied >= 0 && was && g.gameplay && g.changes++ < 400)  // the controller's (not gameplay's on / off)
+    if (g.applied >= 0 && was && g.gameplay && g.changes++ < 400 && REXCVAR_GET(log_diagnostics))  // the controller's (not gameplay's on / off)
       REXLOG_INFO("[drs] {} -> {} lines (GPU load {:.0f}% of {:.1f} ms)", 9 * LevelM(g.applied), 9 * m, g.last_avg,
                   BudgetMs());
     g.applied = level;
@@ -356,7 +358,7 @@ void DrsFrameStartLocked() {
   ++g.drawn_n;
   const auto now = Clock::now();
   if (now - g.report_at >= std::chrono::seconds(10)) {
-    if (g.report_at != Clock::time_point{} && g.drawn_n)
+    if (g.report_at != Clock::time_point{} && g.drawn_n && REXCVAR_GET(log_diagnostics))
       REXLOG_INFO("[drs] last 10 s: {:.0f} lines on average, now {} ({} changes so far; last frame {} geometry draws, {} "
                   "others)",
                   g.drawn_sum / g.drawn_n, 9 * m, g.changes, g.last_scene, g.last_other);

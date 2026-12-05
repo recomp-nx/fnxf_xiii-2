@@ -48,6 +48,7 @@ function(fnxf_xiii_2_renut_shader_cache TARGET)
         "${_nxs}/prepass_screen.cpp"
         "${_nxs}/shader_prepass_switch.cpp"
         "${_nxs}/boot_menu_switch.cpp"  # fnxf_xiii_2 (2026-10-25): the boot menu
+        "${_nxs}/asset_check.cpp"  # fnxf_xiii_2 (2026-12-05): the boot menu's Check game files
         "${_nxs}/thread_alloc.cpp"
         "${_nxs}/nx_file.cpp"
         "${_nxs}/variant_list.cpp")
