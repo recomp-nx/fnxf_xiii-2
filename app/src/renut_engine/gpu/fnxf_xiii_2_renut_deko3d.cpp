@@ -51,6 +51,17 @@ REXCVAR_DEFINE_BOOL(fnxf_xiii_2_deko3d_tiled_cache, false, "Game/Enhancements",
                     "defaults) it made the GPU frame 2.1 ms slower (37.0 against 34.9 ms, 26.8 against 28.4 fps)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DECLARE(bool, log_diagnostics);  // fnxf_xiii_2 (2026-10-25): sdk/src/system/xobject.cpp
+// fnxf_xiii_2 (2026-12-04): the [deko3d] lines in the log only with log_diagnostics (deko3d.log keeps the back end's).
+#define DEKO3D_LOG_INFO(...)               \
+  do {                                     \
+    if (REXCVAR_GET(log_diagnostics))      \
+      REXLOG_INFO(__VA_ARGS__);            \
+  } while (0)
+#define DEKO3D_LOG_WARN(...)               \
+  do {                                     \
+    if (REXCVAR_GET(log_diagnostics))      \
+      REXLOG_WARN(__VA_ARGS__);            \
+  } while (0)
 
 bool LoadShaderCacheFile();
 
@@ -212,7 +223,7 @@ void SyncCacheLocked(DkshCache &c) {
     return;
   std::lock_guard<renut::nxs::NxMutex> card(renut::nxs::CardMutex());
   if (!WritePendingLocked(c) || !c.file.Flush()) {
-    REXLOG_WARN("[deko3d] DKSH cache {}: records could not be written; no more are", c.path);
+    DEKO3D_LOG_WARN("[deko3d] DKSH cache {}: records could not be written; no more are", c.path);
     c.read_only = true;
     return;
   }
@@ -252,7 +263,7 @@ void SyncCacheOut(DkshCache &c, std::unique_lock<renut::nxs::NxMutex> &lock) {
     c.synced_end = end;
   }
   else {
-    REXLOG_WARN("[deko3d] DKSH cache {}: records could not be written; no more are", c.path);
+    DEKO3D_LOG_WARN("[deko3d] DKSH cache {}: records could not be written; no more are", c.path);
     c.read_only = true;  // the batch stays readable (inflight) for this run
   }
 }
@@ -400,7 +411,7 @@ void LoadCacheOnce() {
     char head[kHead] = {};
     if (!c.file.Read(0, head, sizeof(head)) || std::memcmp(head, "BDKC", 4) != 0 ||
         std::memcmp(head + 8, kCacheTag, sizeof(kCacheTag)) != 0) {
-      REXLOG_INFO("[deko3d] DKSH cache {}: another compiler's or unreadable; starting it over", c.path);
+      DEKO3D_LOG_INFO("[deko3d] DKSH cache {}: another compiler's or unreadable; starting it over", c.path);
       fresh = true;
     }
     else {
@@ -455,12 +466,12 @@ void LoadCacheOnce() {
       }
       c.end = at;
       if (!has_end && at != file_length)
-        REXLOG_WARN("[deko3d] DKSH cache {}: {} bytes after the last whole record ({} of them) dropped", c.path,
+        DEKO3D_LOG_WARN("[deko3d] DKSH cache {}: {} bytes after the last whole record ({} of them) dropped", c.path,
                     file_length - at, c.index.Size());
       // The reserve; or, without one, the file cut at the records' end.
       const int64_t want = std::max(reserve, at);
       if (file_length != want && (reserve > file_length || !has_end) && !c.file.SetSize(want))
-        REXLOG_WARN("[deko3d] DKSH cache {}: could not be sized to {} MB", c.path, want >> 20);
+        DEKO3D_LOG_WARN("[deko3d] DKSH cache {}: could not be sized to {} MB", c.path, want >> 20);
     }
   }
   if (!fresh) {
@@ -511,7 +522,7 @@ void LoadCacheOnce() {
       g.Flush();
     g.Close();
     if (regen && !fresh)
-      REXLOG_INFO("[deko3d] DKSH cache {}: generation {}: {} records above {} registers to compile again", c.path,
+      DEKO3D_LOG_INFO("[deko3d] DKSH cache {}: generation {}: {} records above {} registers to compile again", c.path,
                   kCacheGen, regen_marked, kRescueAbove);
   }
   if (REXCVAR_GET(log_diagnostics)) REXLOG_INFO("[deko3d] DKSH cache {}: {} variants ({} of them fast passes to compile again){}; loaded in {} ms ({} "
@@ -756,7 +767,7 @@ class ShaderMetaFile {
     if (held)
       store.ReleaseGlslMemory();
     Flush();
-    REXLOG_INFO("[deko3d] shader metadata: {} made from the store ({} failed) in {:.0f} ms ({} MB of GLSL read at once)",
+    DEKO3D_LOG_INFO("[deko3d] shader metadata: {} made from the store ({} failed) in {:.0f} ms ({} MB of GLSL read at once)",
                 made, failed, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
                 held >> 20);
   }
@@ -1053,8 +1064,8 @@ void InstallShaderCache() {
   DiagLogWriter::Instance().Open(NextToExecutable("log/deko3d.log").string());  // fnxf_xiii_2: log/
   plume::SetDeko3DLogCallback([](const char *message) {
     // fnxf_xiii_2 (2026-10-25): the back end's progress reports (its memory, the compile threads, the swapchain, the
-    // first presents, traces) in the game log only with log_diagnostics; anything else it says (a failure, a guard, a
-    // fence that does not signal, a shader not loaded) always. deko3d.log keeps every line.
+    // first presents, traces) in the game log only with log_diagnostics; 2026-12-04: the rest of what it says (a failure,
+    // a guard, a fence that does not signal, a shader not loaded) too. deko3d.log keeps every line.
     static constexpr const char *kProgress[] = {
         "device: creating", "image heap:", "buffer arena:", "device ready:", "memory block:", "uam thread:",
         "uam: compile", "uam: run-time variant", "uam background thread:", "uam queue:", "shader code: block",
@@ -1063,7 +1074,7 @@ void InstallShaderCache() {
     bool progress = false;
     for (const char *prefix : kProgress)
       progress = progress || std::strncmp(message, prefix, std::strlen(prefix)) == 0;
-    if (!progress || REXCVAR_GET(log_diagnostics))
+    if (REXCVAR_GET(log_diagnostics))  // fnxf_xiii_2 (2026-12-04): every line, a failure's too (deko3d.log keeps them)
       REXLOG_INFO("[deko3d] {}", message);
     // fnxf_xiii_2 (2026-11-05): the progress lines go to deko3d.log from a writer thread (DiagLogWriter), not from the
     // thread that said them: each line was a write and a flush of the card there, the render thread's for the "memory
@@ -1126,7 +1137,7 @@ void InstallShaderCache() {
     static std::atomic<uint32_t> found{0}, missing{0};
     if (!file) {
       if (missing.fetch_add(1) < 4)
-        REXLOG_WARN("[deko3d] a host shader's DKSH is not in the NRO ({})", name);
+        DEKO3D_LOG_WARN("[deko3d] a host shader's DKSH is not in the NRO ({})", name);
       return false;
     }
     dksh = *file;
@@ -1134,7 +1145,7 @@ void InstallShaderCache() {
     if (!ok)
       dksh.clear();
     else if (found.fetch_add(1) == 0)
-      REXLOG_INFO("[deko3d] host shaders' DKSH from the NRO (made at build time with uam)");
+      DEKO3D_LOG_INFO("[deko3d] host shaders' DKSH from the NRO (made at build time with uam)");
     return ok;
   });
   plume::SetDeko3DShaderCache(
@@ -1182,7 +1193,7 @@ void InstallShaderCache() {
       auto report = [](const char *what) {
         const uint32_t n = done + no_front_end + not_late + failed;
         if (n <= 8 || n % 50 == 0)
-          REXLOG_INFO("[deko3d] late specialisation: {} ({} from front ends, {} without one, {} with a constant it "
+          DEKO3D_LOG_INFO("[deko3d] late specialisation: {} ({} from front ends, {} without one, {} with a constant it "
                       "cannot give, {} failed)",
                       what, done, no_front_end, not_late, failed);
       };
@@ -1207,7 +1218,7 @@ void InstallShaderCache() {
                                               in.slots.data(), unsigned(in.slots.size()), in.early_z, in.gpr_cap);
       if (!r.ok || r.dksh.empty()) {
         failed++;
-        REXLOG_WARN("[deko3d] late specialisation failed (compiled from its GLSL instead): {}", r.log.substr(0, 300));
+        DEKO3D_LOG_WARN("[deko3d] late specialisation failed (compiled from its GLSL instead): {}", r.log.substr(0, 300));
         return false;
       }
       done++;

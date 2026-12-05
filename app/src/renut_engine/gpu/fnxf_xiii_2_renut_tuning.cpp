@@ -616,7 +616,7 @@ Saver g_saver;
 
 void SaveNow(const char *why) {
   if (g_saver.device && g_saver.device->savePipelineCache())
-    REXLOG_INFO("[renut] pipeline cache saved ({})", why);
+    if (REXCVAR_GET(log_diagnostics)) REXLOG_INFO("[renut] pipeline cache saved ({})", why);  // fnxf_xiii_2 (2026-12-04)
 }
 
 // The PMULL fingerprint against its bit-by-bit reference over lengths 0-300 (every tail and fold path) of
@@ -1623,7 +1623,7 @@ void OnCopyHelperStart(uint32_t index) {
   const bool spread = index == 0 && helper0 < 0;  // cores 1 and 2, preferring 2
   const bool core_ok = spread ? R_SUCCEEDED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, 2, 0x6))
                               : RexSwitchPinCurrentThreadToCore(core);
-  REXLOG_INFO("[renut] memexport copy helper {} at priority 0x{:X}{}, {}{}", index, priority,
+  if (REXCVAR_GET(log_diagnostics)) REXLOG_INFO("[renut] memexport copy helper {} at priority 0x{:X}{}, {}{}", index, priority,
               priority_ok ? "" : " (NOT accepted)", spread ? std::string("cores 1-2") : fmt::format("core {}", core),
               core_ok ? "" : " (NOT accepted)");
 #else
@@ -1773,7 +1773,7 @@ void BeforeDeviceCreated() {
   // A save writes nothing, without asking the driver for its data, when every creation since the last one hit.
   plume::SetSwitchPipelineCacheSaveOnMiss(true);
 #endif
-  REXLOG_INFO("[renut] pipeline cache {} (fnxf_xiii_2_renut_pipeline_cache), key \"{}\"", path.string(), tag);
+  if (REXCVAR_GET(log_diagnostics)) REXLOG_INFO("[renut] pipeline cache {} (fnxf_xiii_2_renut_pipeline_cache), key \"{}\"", path.string(), tag);
 #endif  // !FNXF_XIII_2_SWITCH_NO_VULKAN
 }
 
@@ -1781,7 +1781,7 @@ void OnDeviceCreated(plume::RenderDevice *device) {
 #if !FNXF_XIII_2_SWITCH_NO_VULKAN
   if (device && ::renut::gpu::IsVulkan()) {
     const bool wanted = EnhancementActive(EnhancementGroup::kNonCpu, REXCVAR_GET(fnxf_xiii_2_gpu_robustness_off));
-    REXLOG_INFO("[renut] pipeline robustness (fnxf_xiii_2_gpu_robustness_off): {}",
+    if (REXCVAR_GET(log_diagnostics)) REXLOG_INFO("[renut] pipeline robustness (fnxf_xiii_2_gpu_robustness_off): {}",
                 !wanted ? "as the device has it (key off)"
                 : plume::VulkanPipelineRobustnessAvailable(device) ? "off for the game's pipelines (VK_EXT_pipeline_robustness)"
                                                                    : "as the device has it (no VK_EXT_pipeline_robustness)");

@@ -58,7 +58,7 @@ Set `DEVKITPRO` to devkitPro's folder in Windows `PATH` variables.
 
 1. Put `default.xex`, `z0070.xex`, `z0130.xex`, `z0160.xex` and `z0161.xex` from the disc, and the title update's `default.xexp`, `z0070.xexp`, `z0130.xexp`, `z0160.xexp` and `z0161.xexp`, into `app/assets/`.
 2. Run `build_switch_batched.bat`. The result is the folder `out/fnxf_xiii-2`.
-3. Copy `fnxf_xiii-2` to the SD card's `/switch` and from root of repository copy `shaders` folder to `fnxf_xiii-2`.
+3. Copy `fnxf_xiii-2` to the SD card's `/switch`.
 
 ## Game data
 

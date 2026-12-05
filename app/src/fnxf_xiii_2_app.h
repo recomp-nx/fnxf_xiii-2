@@ -206,12 +206,20 @@ class FnxfXiii2App : public rex::ReXApp {
     if (REXCVAR_GET(content_alternate_roots).empty())
       REXCVAR_SET(content_alternate_roots, std::string("535107E4=/switch/fnxf_xiii/User"));
 #else
-    if (!paths.game_data_root.empty()) return;
-    const auto folder = rex::filesystem::GetExecutableFolder();
-    std::error_code ec;
-    if (!folder.empty() && std::filesystem::is_directory(folder / "assets", ec))
-      paths.game_data_root = folder / "assets";
+    if (paths.game_data_root.empty()) {
+      const auto folder = rex::filesystem::GetExecutableFolder();
+      std::error_code ec;
+      if (!folder.empty() && std::filesystem::is_directory(folder / "assets", ec))
+        paths.game_data_root = folder / "assets";
+    }
 #endif
+    // fnxf_xiii_2 (2026-12-05): UPDATE: is the game's folder too (an update_data_root in fnxf_xiii_2.toml still wins).
+    // The title update's default.xexp makes the game read its patch archives from "UPDATE:/" (filelist_patch_e,
+    // filelist_patch_scr_e, white_patch_e, white_patch_scr_e .x360.bin, beside default.xex as the README has them);
+    // without the device those opens failed ("ResolvePath(UPDATE:\) failed - device not found") and the game ran on
+    // the disc's data alone. (A default.xex patched beforehand had the strings as "D:/", the game's folder: it worked.)
+    if (paths.update_data_root.empty())
+      paths.update_data_root = paths.game_data_root;
   }
 
   std::optional<rex::PathConfig> OnFinalizePaths(const rex::PathConfig& defaults,

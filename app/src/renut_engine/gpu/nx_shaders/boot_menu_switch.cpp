@@ -42,6 +42,14 @@
 // names.toml, which the game writes at each start from default.xex (backend/achievement_popup.cpp: none before the
 // game has run once), a language pack's achievements.toml over them; the unlocked ones from the runtime's
 // <user data>/achievements/<title id>.toml.
+// fnxf_xiii_2 (2026-12-05): a Debug settings row (after Achievements) opens a page whose row "Check game files" reads
+// every file named in the assets folder's fnxf_xiii_2_hashes.txt and compares its MD5 with the list's
+// (asset_check.h): the result page counts them as Correct, Wrong and Missing, each opening the list of its files.
+// Its second row, "Logging options", turns the log's flags on and off (kLogFlags: log_diagnostics, the game's own log,
+// the texture and burst logs, log_verbose, log_noisy) for this run, and writes them into fnxf_xiii_2.toml when the page
+// is left (log_verbose takes effect from the next start: the log is set up before the menu).
+// Its third row, "Frame dump", does the same for the frame dump (kDumpOptions: fnxf_xiii_2_frame_dump on / off, frames
+// a dump takes, textures on / off, their size limit).
 // The menu's own text follows the Language row (kStrings: English, German, French, Spanish, Italian).
 // fnxf_xiii_2 (2026-10-25): the Language row also lists the language packs in sdmc:/switch/fnxf_xiii-2/lang (each zip's
 // language.ini name, cpu/fnxf_xiii_2_lang_pack.h): choosing one sets fnxf_xiii_2_lang to it and the game's language to the
@@ -51,6 +59,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -71,6 +80,7 @@
 
 #include "renut_engine/console_mode.h"  // fnxf_xiii_2 (2026-12-02): both modes' pages for the run
 #include "renut_engine/gpu/fnxf_xiii_2_renut_tuning.h"  // NextToExecutable
+#include "renut_engine/gpu/nx_shaders/asset_check.h"  // fnxf_xiii_2 (2026-12-05): Debug settings, Check game files
 #include "renut_engine/gpu/nx_shaders/early_exit.h"
 #include "renut_engine/gpu/nx_shaders/prepass_screen.h"
 #include "cpu/fnxf_xiii_2_lang_pack.h"  // fnxf_xiii_2 (2026-10-25): language packs
@@ -87,6 +97,18 @@ REXCVAR_DECLARE(int32_t, fnxf_xiii_2_diag_output);            // render/graphics
 REXCVAR_DECLARE(int32_t, fnxf_xiii_2_render_height);         // cpu/fnxf_xiii_2_render_resolution.cpp (2026-11-07)
 REXCVAR_DECLARE(int32_t, fnxf_xiii_2_drs);                    // render/dynamic_resolution.cpp (2026-11-07)
 REXCVAR_DECLARE(int32_t, fnxf_xiii_2_drs_min);                // render/dynamic_resolution.cpp (2026-11-08)
+// fnxf_xiii_2 (2026-12-05): the Logging options page's flags.
+REXCVAR_DECLARE(bool, log_diagnostics);             // sdk/src/system/xobject.cpp
+REXCVAR_DECLARE(bool, fnxf_xiii_2_diag_game_log);   // cpu/fnxf_xiii_2_game_log.cpp
+REXCVAR_DECLARE(bool, fnxf_xiii_2_diag_log);        // render/textures.cpp
+REXCVAR_DECLARE(bool, fnxf_xiii_2_diag_burst_log);  // render/draw.cpp
+REXCVAR_DECLARE(bool, log_verbose);                 // sdk/src/core/logging.cpp
+REXCVAR_DECLARE(bool, log_noisy);                   // sdk/src/core/logging.cpp
+// fnxf_xiii_2 (2026-12-05): the Frame dump page's.
+REXCVAR_DECLARE(bool, fnxf_xiii_2_frame_dump);                     // render/draw.cpp
+REXCVAR_DECLARE(bool, fnxf_xiii_2_frame_dump_textures);            // render/draw.cpp
+REXCVAR_DECLARE(int32_t, fnxf_xiii_2_frame_dump_textures_max_kb);  // render/draw.cpp
+REXCVAR_DECLARE(int32_t, fnxf_xiii_2_frame_dump_frames);           // fnxf_xiii_2_renut_tuning.cpp
 // fnxf_xiii_2 (2026-11-01): diagnostic: the game paces itself as on the console (fnxf_xiii_2_frame_interval 0), whatever the
 // menu's Frame interval says.
 REXCVAR_DEFINE_BOOL(fnxf_xiii_2_diag_game_frame_lock, false, "Game/Diagnostics",
@@ -416,6 +438,183 @@ constexpr AchStrings kAchStrings[] = {
 static_assert(sizeof(kStrings) / sizeof(kStrings[0]) == sizeof(kLanguages) / sizeof(kLanguages[0]),
               "a Strings for each language");
 
+// fnxf_xiii_2 (2026-12-05): the Debug settings pages' text, in kLanguages' order; a language pack's [port] dbg_* keys over
+// its base language's. The first (and so far only) row checks the assets folder's files against
+// fnxf_xiii_2_hashes.txt (asset_check.h).
+struct DbgStrings {
+  const char *row, *note_row, *title, *check, *note_check, *checking, *file, *correct, *wrong, *missing,
+      *note_correct, *note_wrong, *note_missing, *no_list, *none, *footer_page, *footer_checking, *footer_list;
+  // fnxf_xiii_2 (2026-12-05): the Logging options row and page: a note for each flag (kLogFlags' order).
+  const char *logging, *note_logging, *footer_logging;
+  const char *note_log_diagnostics, *note_game_log, *note_texture_log, *note_burst_log, *note_verbose, *note_noisy;
+  // fnxf_xiii_2 (2026-12-05): the Frame dump row and page.
+  const char *frame_dump, *note_frame_dump, *note_dump, *note_dump_frames, *note_dump_textures, *note_dump_max_kb,
+      *dump_all;
+};
+constexpr DbgStrings kDbgStrings[] = {
+    {"Debug settings", "Tools for finding problems with the game's files.", "Debug settings", "Check game files",
+     "Compares the files in the assets folder with fnxf_xiii_2_hashes.txt in that folder (MD5). It can take several "
+     "minutes.",
+     "Checking game files", "File", "Correct", "Wrong", "Missing", "Files that match the list.",
+     "Files that differ from the list: damaged, or another version of the game.",
+     "Files in the list that are not in the assets folder.",
+     "fnxf_xiii_2_hashes.txt was not found in the assets folder (or has no file in it).", "No files.",
+     "Up / Down: choose \xC2\xB7 A: open \xC2\xB7 B: back", "B: stop", "Up / Down: scroll \xC2\xB7 B: back",
+     "Logging options",
+     "What goes into the log (fnxf_xiii_2.toml next to the NRO). Changes are saved when you leave the page.",
+     "Up / Down: choose \xC2\xB7 A, Left / Right: change \xC2\xB7 B: back",
+     "The port's diagnostic reports: every 10 s (renderer, audio, loading, memory), slow loads, and the renderer's "
+     "lines ([drs], [deko3d], ...).",
+     "The game's own debug messages as [game] lines: its loader, scenes and errors.",
+     "Every new texture, resolve target and memexport stream of the renderer. Many lines. Needs log_diagnostics.",
+     "The renderer's memexport bursts while an area loads ([burst], [export]). Needs log_diagnostics.",
+     "Every log level down to trace. From the next start (the log is set up before this menu).",
+     "Lines written very often, left out otherwise. Needs log_verbose. Many lines.",
+     "Frame dump", "ZL + ZR in the game writes frames into frame_dump next to the NRO. Saved when you leave the page.",
+     "On: ZL + ZR together dumps the next frames into frame_dump/frame_N next to the NRO (every draw, its shaders and "
+     "textures). The game is slow while it writes.",
+     "How many frames in a row one dump takes.",
+     "Off: only each frame's draws.txt and shaders (small and quick), no textures read back.",
+     "Only textures up to this size are read back (level 0 at 4 bytes a texel), so long dumps stay small.",
+     "All"},
+    {"Debug-Einstellungen", "Werkzeuge, um Probleme mit den Spieldateien zu finden.", "Debug-Einstellungen",
+     "Spieldateien pr\xC3\xBC" "fen",
+     "Vergleicht die Dateien im Ordner assets mit fnxf_xiii_2_hashes.txt in diesem Ordner (MD5). Das kann einige "
+     "Minuten dauern.",
+     "Spieldateien werden gepr\xC3\xBC" "ft", "Datei", "Korrekt", "Fehlerhaft", "Fehlend",
+     "Dateien, die mit der Liste \xC3\xBC" "bereinstimmen.",
+     "Dateien, die von der Liste abweichen: besch\xC3\xA4" "digt oder eine andere Version des Spiels.",
+     "Dateien der Liste, die im Ordner assets fehlen.",
+     "fnxf_xiii_2_hashes.txt wurde im Ordner assets nicht gefunden (oder enth\xC3\xA4lt keine Datei).",
+     "Keine Dateien.", "Oben / Unten: ausw\xC3\xA4hlen \xC2\xB7 A: \xC3\xB6" "ffnen \xC2\xB7 B: zur\xC3\xBC" "ck",
+     "B: abbrechen", "Oben / Unten: bl\xC3\xA4ttern \xC2\xB7 B: zur\xC3\xBC" "ck",
+     "Protokolloptionen",
+     "Was ins Protokoll geschrieben wird (fnxf_xiii_2.toml neben der NRO). \xC3\x84nderungen werden beim Verlassen der "
+     "Seite gespeichert.",
+     "Oben / Unten: ausw\xC3\xA4hlen \xC2\xB7 A, Links / Rechts: \xC3\xA4ndern \xC2\xB7 B: zur\xC3\xBC" "ck",
+     "Die Diagnoseberichte des Ports: alle 10 s (Renderer, Audio, Laden, Speicher), langsames Laden und die Zeilen des "
+     "Renderers ([drs], [deko3d], ...).",
+     "Die eigenen Debug-Meldungen des Spiels als [game]-Zeilen: Lader, Szenen und Fehler.",
+     "Jede neue Textur, jedes Resolve-Ziel und jeder Memexport-Strom des Renderers. Viele Zeilen. Braucht "
+     "log_diagnostics.",
+     "Die Memexport-Sch\xC3\xBC" "be des Renderers beim Laden eines Gebiets ([burst], [export]). Braucht log_diagnostics.",
+     "Alle Protokollstufen bis trace. Ab dem n\xC3\xA4" "chsten Start (das Protokoll wird vor diesem Men\xC3\xBC "
+     "eingerichtet).",
+     "Sehr h\xC3\xA4ufige Zeilen, die sonst fehlen. Braucht log_verbose. Viele Zeilen.",
+     "Frame-Dump", "ZL + ZR im Spiel schreibt Bilder in frame_dump neben der NRO. Wird beim Verlassen der Seite "
+     "gespeichert.",
+     "An: ZL + ZR zusammen schreibt die n\xC3\xA4" "chsten Bilder in frame_dump/frame_N neben der NRO (jeder Draw, seine "
+     "Shader und Texturen). Das Spiel ist w\xC3\xA4hrenddessen langsam.",
+     "Wie viele Bilder hintereinander ein Dump umfasst.",
+     "Aus: nur draws.txt und die Shader jedes Bildes (klein und schnell), keine Texturen zur\xC3\xBC" "ckgelesen.",
+     "Nur Texturen bis zu dieser Gr\xC3\xB6\xC3\x9F" "e werden zur\xC3\xBC" "ckgelesen (Stufe 0 mit 4 Byte pro "
+     "Texel), damit lange Dumps klein bleiben.",
+     "Alle"},
+    {"Param\xC3\xA8tres de d\xC3\xA9" "bogage", "Des outils pour trouver les probl\xC3\xA8mes des fichiers du jeu.",
+     "Param\xC3\xA8tres de d\xC3\xA9" "bogage", "V\xC3\xA9rifier les fichiers du jeu",
+     "Compare les fichiers du dossier assets avec fnxf_xiii_2_hashes.txt de ce dossier (MD5). Cela peut prendre "
+     "plusieurs minutes.",
+     "V\xC3\xA9rification des fichiers du jeu", "Fichier", "Corrects", "Incorrects", "Manquants",
+     "Les fichiers conformes \xC3\xA0 la liste.",
+     "Les fichiers diff\xC3\xA9rents de la liste : endommag\xC3\xA9s, ou d'une autre version du jeu.",
+     "Les fichiers de la liste absents du dossier assets.",
+     "fnxf_xiii_2_hashes.txt est introuvable dans le dossier assets (ou ne contient aucun fichier).",
+     "Aucun fichier.", "Haut / Bas : choisir \xC2\xB7 A : ouvrir \xC2\xB7 B : retour", "B : arr\xC3\xAAter",
+     "Haut / Bas : d\xC3\xA9" "filer \xC2\xB7 B : retour",
+     "Options du journal",
+     "Ce qui est \xC3\xA9" "crit dans le journal (fnxf_xiii_2.toml \xC3\xA0 c\xC3\xB4t\xC3\xA9 du NRO). Les "
+     "changements sont enregistr\xC3\xA9s en quittant la page.",
+     "Haut / Bas : choisir \xC2\xB7 A, Gauche / Droite : modifier \xC2\xB7 B : retour",
+     "Les rapports de diagnostic du portage : toutes les 10 s (rendu, audio, chargement, m\xC3\xA9moire), les "
+     "chargements lents et les lignes du moteur de rendu ([drs], [deko3d], ...).",
+     "Les messages de d\xC3\xA9" "bogage du jeu en lignes [game] : son chargeur, ses sc\xC3\xA8nes et ses erreurs.",
+     "Chaque nouvelle texture, cible de resolve et flux memexport du moteur de rendu. Beaucoup de lignes. "
+     "N\xC3\xA9" "cessite log_diagnostics.",
+     "Les rafales memexport du moteur de rendu pendant le chargement d'une zone ([burst], [export]). N\xC3\xA9" "cessite "
+     "log_diagnostics.",
+     "Tous les niveaux du journal jusqu'\xC3\xA0 trace. Au prochain lancement (le journal est pr\xC3\xAAt avant ce "
+     "menu).",
+     "Des lignes tr\xC3\xA8s fr\xC3\xA9quentes, omises sinon. N\xC3\xA9" "cessite log_verbose. Beaucoup de lignes.",
+     "Capture d'images", "ZL + ZR en jeu enregistre des images dans frame_dump \xC3\xA0 c\xC3\xB4t\xC3\xA9 du NRO. "
+     "Enregistr\xC3\xA9 en quittant la page.",
+     "Activ\xC3\xA9" "e : ZL + ZR ensemble enregistre les images suivantes dans frame_dump/frame_N \xC3\xA0 "
+     "c\xC3\xB4t\xC3\xA9 du NRO (chaque draw, ses shaders et textures). Le jeu ralentit pendant l'\xC3\xA9" "criture.",
+     "Combien d'images d'affil\xC3\xA9" "e prend une capture.",
+     "D\xC3\xA9" "sactiv\xC3\xA9" "es : seulement draws.txt et les shaders de chaque image (petit et rapide), sans "
+     "relire les textures.",
+     "Seules les textures jusqu'\xC3\xA0 cette taille sont relues (niveau 0 \xC3\xA0 4 octets par texel), pour que "
+     "les longues captures restent petites.",
+     "Toutes"},
+    {"Ajustes de depuraci\xC3\xB3n", "Herramientas para encontrar problemas con los archivos del juego.",
+     "Ajustes de depuraci\xC3\xB3n", "Comprobar archivos del juego",
+     "Compara los archivos de la carpeta assets con fnxf_xiii_2_hashes.txt de esa carpeta (MD5). Puede tardar "
+     "varios minutos.",
+     "Comprobando archivos del juego", "Archivo", "Correctos", "Err\xC3\xB3neos", "Ausentes",
+     "Archivos que coinciden con la lista.",
+     "Archivos distintos de la lista: da\xC3\xB1" "ados o de otra versi\xC3\xB3n del juego.",
+     "Archivos de la lista que no est\xC3\xA1n en la carpeta assets.",
+     "No se encontr\xC3\xB3 fnxf_xiii_2_hashes.txt en la carpeta assets (o no contiene ning\xC3\xBAn archivo).",
+     "Ning\xC3\xBAn archivo.", "Arriba / Abajo: elegir \xC2\xB7 A: abrir \xC2\xB7 B: volver", "B: detener",
+     "Arriba / Abajo: desplazar \xC2\xB7 B: volver",
+     "Opciones de registro",
+     "Lo que se escribe en el registro (fnxf_xiii_2.toml junto al NRO). Los cambios se guardan al salir de la "
+     "p\xC3\xA1gina.",
+     "Arriba / Abajo: elegir \xC2\xB7 A, Izquierda / Derecha: cambiar \xC2\xB7 B: volver",
+     "Los informes de diagn\xC3\xB3stico del port: cada 10 s (renderizado, audio, carga, memoria), las cargas lentas "
+     "y las l\xC3\xADneas del renderizador ([drs], [deko3d], ...).",
+     "Los mensajes de depuraci\xC3\xB3n del propio juego como l\xC3\xADneas [game]: su cargador, escenas y errores.",
+     "Cada textura nueva, destino de resolve y flujo memexport del renderizador. Muchas l\xC3\xADneas. Necesita "
+     "log_diagnostics.",
+     "Las r\xC3\xA1" "fagas memexport del renderizador al cargar una zona ([burst], [export]). Necesita log_diagnostics.",
+     "Todos los niveles de registro hasta trace. Desde el pr\xC3\xB3ximo inicio (el registro se prepara antes de este "
+     "men\xC3\xBA).",
+     "L\xC3\xADneas muy frecuentes que normalmente se omiten. Necesita log_verbose. Muchas l\xC3\xADneas.",
+     "Volcado de fotogramas", "ZL + ZR en el juego guarda fotogramas en frame_dump junto al NRO. Se guarda al salir de "
+     "la p\xC3\xA1gina.",
+     "Activado: ZL + ZR a la vez vuelca los siguientes fotogramas en frame_dump/frame_N junto al NRO (cada draw, sus "
+     "shaders y texturas). El juego va lento mientras escribe.",
+     "Cu\xC3\xA1ntos fotogramas seguidos toma un volcado.",
+     "Desactivado: solo draws.txt y los shaders de cada fotograma (peque\xC3\xB1o y r\xC3\xA1pido), sin leer las "
+     "texturas.",
+     "Solo se leen las texturas de hasta este tama\xC3\xB1o (nivel 0 a 4 bytes por texel), para que los volcados "
+     "largos sean peque\xC3\xB1os.",
+     "Todas"},
+    {"Impostazioni di debug", "Strumenti per trovare problemi con i file del gioco.", "Impostazioni di debug",
+     "Verifica file del gioco",
+     "Confronta i file della cartella assets con fnxf_xiii_2_hashes.txt in quella cartella (MD5). Pu\xC3\xB2 "
+     "richiedere diversi minuti.",
+     "Verifica dei file del gioco", "File", "Corretti", "Errati", "Mancanti", "File che corrispondono all'elenco.",
+     "File diversi dall'elenco: danneggiati o di un'altra versione del gioco.",
+     "File dell'elenco che non sono nella cartella assets.",
+     "fnxf_xiii_2_hashes.txt non trovato nella cartella assets (o non contiene alcun file).", "Nessun file.",
+     "Su / Gi\xC3\xB9: scegli \xC2\xB7 A: apri \xC2\xB7 B: indietro", "B: interrompi",
+     "Su / Gi\xC3\xB9: scorri \xC2\xB7 B: indietro",
+     "Opzioni di log",
+     "Cosa viene scritto nel log (fnxf_xiii_2.toml accanto al NRO). Le modifiche vengono salvate quando lasci la "
+     "pagina.",
+     "Su / Gi\xC3\xB9: scegli \xC2\xB7 A, Sinistra / Destra: cambia \xC2\xB7 B: indietro",
+     "I rapporti diagnostici del port: ogni 10 s (renderer, audio, caricamento, memoria), i caricamenti lenti e le righe "
+     "del renderer ([drs], [deko3d], ...).",
+     "I messaggi di debug del gioco come righe [game]: il suo caricatore, le scene e gli errori.",
+     "Ogni nuova texture, destinazione di resolve e flusso memexport del renderer. Molte righe. Richiede "
+     "log_diagnostics.",
+     "Le raffiche memexport del renderer durante il caricamento di una zona ([burst], [export]). Richiede "
+     "log_diagnostics.",
+     "Tutti i livelli di log fino a trace. Dal prossimo avvio (il log viene preparato prima di questo menu).",
+     "Righe molto frequenti, altrimenti omesse. Richiede log_verbose. Molte righe.",
+     "Dump dei fotogrammi", "ZL + ZR nel gioco scrive fotogrammi in frame_dump accanto al NRO. Salvato quando lasci "
+     "la pagina.",
+     "Attivato: ZL + ZR insieme scrive i fotogrammi successivi in frame_dump/frame_N accanto al NRO (ogni draw, i suoi "
+     "shader e texture). Il gioco rallenta mentre scrive.",
+     "Quanti fotogrammi di fila prende un dump.",
+     "Disattivato: solo draws.txt e gli shader di ogni fotogramma (piccolo e veloce), senza rileggere le texture.",
+     "Vengono rilette solo le texture fino a questa dimensione (livello 0 a 4 byte per texel), cos\xC3\xAC i dump "
+     "lunghi restano piccoli.",
+     "Tutte"},
+};
+static_assert(sizeof(kDbgStrings) / sizeof(kDbgStrings[0]) == sizeof(kLanguages) / sizeof(kLanguages[0]),
+              "a DbgStrings for each language");
+
 // fnxf_xiii_2 (2026-10-25): the Language row's choices: the game's languages, then the language packs.
 struct Choice {
   std::string key;   // the settings file's value: kLanguages' key, or the pack's name (its zip's)
@@ -424,6 +623,7 @@ struct Choice {
   std::string pack;  // fnxf_xiii_2_lang ("" for the game's own)
   Strings strings{};
   AchStrings ach{};  // fnxf_xiii_2 (2026-10-28)
+  DbgStrings dbg{};  // fnxf_xiii_2 (2026-12-05)
   int base = 0;      // kLanguages' index of the game's language under it
 };
 std::vector<fnxf_xiii_2::LangPack> g_packs;  // the Strings' text points into these
@@ -444,14 +644,16 @@ bool SameConversions(const char *a, const char *b) {
 void BuildChoices() {
   g_choices.clear();
   for (int i = 0; i < kLanguageCount; i++)
-    g_choices.push_back({kLanguages[i].key, kLanguages[i].name, kLanguages[i].xbox, "", kStrings[i], kAchStrings[i], i});
+    g_choices.push_back(
+        {kLanguages[i].key, kLanguages[i].name, kLanguages[i].xbox, "", kStrings[i], kAchStrings[i], kDbgStrings[i], i});
   g_packs = fnxf_xiii_2::ListLangPacks();
   for (const fnxf_xiii_2::LangPack &p : g_packs) {
     int base = 0;
     for (int i = 0; i < kLanguageCount; i++)
       if (p.base == kLanguages[i].key)
         base = i;
-    Choice c{p.name, p.display_name, kLanguages[base].xbox, p.name, kStrings[base], kAchStrings[base], base};
+    Choice c{p.name,          p.display_name,     kLanguages[base].xbox, p.name, kStrings[base], kAchStrings[base],
+             kDbgStrings[base], base};
     struct Field {
       const char *key;
       const char *Strings::*member;
@@ -503,6 +705,38 @@ void BuildChoices() {
       auto it = p.port.find(f.key);
       if (it != p.port.end() && !it->second.empty())
         c.ach.*f.member = it->second.c_str();
+    }
+    // fnxf_xiii_2 (2026-12-05): the Debug settings pages' text.
+    struct DbgField {
+      const char *key;
+      const char *DbgStrings::*member;
+    };
+    static constexpr DbgField kDbgFields[] = {
+        {"menu_debug", &DbgStrings::row}, {"menu_note_debug", &DbgStrings::note_row},
+        {"dbg_title", &DbgStrings::title}, {"dbg_check", &DbgStrings::check},
+        {"dbg_note_check", &DbgStrings::note_check}, {"dbg_checking", &DbgStrings::checking},
+        {"dbg_file", &DbgStrings::file}, {"dbg_correct", &DbgStrings::correct}, {"dbg_wrong", &DbgStrings::wrong},
+        {"dbg_missing", &DbgStrings::missing}, {"dbg_note_correct", &DbgStrings::note_correct},
+        {"dbg_note_wrong", &DbgStrings::note_wrong}, {"dbg_note_missing", &DbgStrings::note_missing},
+        {"dbg_no_list", &DbgStrings::no_list}, {"dbg_none", &DbgStrings::none},
+        {"dbg_footer", &DbgStrings::footer_page}, {"dbg_checking_footer", &DbgStrings::footer_checking},
+        {"dbg_list_footer", &DbgStrings::footer_list},
+        {"dbg_logging", &DbgStrings::logging}, {"dbg_note_logging", &DbgStrings::note_logging},
+        {"dbg_logging_footer", &DbgStrings::footer_logging},
+        {"dbg_note_log_diagnostics", &DbgStrings::note_log_diagnostics},
+        {"dbg_note_game_log", &DbgStrings::note_game_log}, {"dbg_note_texture_log", &DbgStrings::note_texture_log},
+        {"dbg_note_burst_log", &DbgStrings::note_burst_log}, {"dbg_note_verbose", &DbgStrings::note_verbose},
+        {"dbg_note_noisy", &DbgStrings::note_noisy},
+        {"dbg_frame_dump", &DbgStrings::frame_dump}, {"dbg_note_frame_dump", &DbgStrings::note_frame_dump},
+        {"dbg_note_dump", &DbgStrings::note_dump}, {"dbg_note_dump_frames", &DbgStrings::note_dump_frames},
+        {"dbg_note_dump_textures", &DbgStrings::note_dump_textures},
+        {"dbg_note_dump_max_kb", &DbgStrings::note_dump_max_kb},
+        {"dbg_dump_all", &DbgStrings::dump_all},
+    };
+    for (const DbgField &f : kDbgFields) {
+      auto it = p.port.find(f.key);
+      if (it != p.port.end() && !it->second.empty())
+        c.dbg.*f.member = it->second.c_str();
     }
     g_choices.push_back(c);
   }
@@ -888,7 +1122,133 @@ std::string IntervalText(const Strings &t, int n) {
   return text;
 }
 
-enum Row { kRowLanguage, kRowHandheld, kRowDocked, kRowShared, kRowAchievements, kRowReset, kRowStart, kRowCount };
+// fnxf_xiii_2 (2026-12-05): the Debug settings pages of options (Logging options, Frame dump): cvars set for this run and
+// written to fnxf_xiii_2.toml next to the NRO (read at every start, before this menu) when their page is left. An
+// on / off flag, or a number from a list of choices. Each one's note in DbgStrings.
+struct TomlOption {
+  const char *name;                // the cvar, and its toml key
+  bool &(*flag)();                 // an on / off option, or
+  int32_t &(*number)();            // a number from choices
+  const int32_t *choices;
+  int count;
+  const char *DbgStrings::*note;
+  const char *DbgStrings::*zero = nullptr;  // a number's 0 shown as this (nullptr: Off)
+  bool kb = false;                          // a number of KB: shown as KB / MB
+};
+constexpr int32_t kDumpFrames[] = {1, 2, 3, 4};
+constexpr int32_t kDumpMaxKb[] = {0, 64, 256, 1024, 4096};
+const TomlOption kLogOptions[] = {
+    {"log_diagnostics", &FLAGS_log_diagnostics_storage_, nullptr, nullptr, 0, &DbgStrings::note_log_diagnostics},
+    {"fnxf_xiii_2_diag_game_log", &FLAGS_fnxf_xiii_2_diag_game_log_storage_, nullptr, nullptr, 0,
+     &DbgStrings::note_game_log},
+    {"fnxf_xiii_2_diag_log", &FLAGS_fnxf_xiii_2_diag_log_storage_, nullptr, nullptr, 0, &DbgStrings::note_texture_log},
+    {"fnxf_xiii_2_diag_burst_log", &FLAGS_fnxf_xiii_2_diag_burst_log_storage_, nullptr, nullptr, 0,
+     &DbgStrings::note_burst_log},
+    {"log_verbose", &FLAGS_log_verbose_storage_, nullptr, nullptr, 0, &DbgStrings::note_verbose},
+    {"log_noisy", &FLAGS_log_noisy_storage_, nullptr, nullptr, 0, &DbgStrings::note_noisy},
+};
+const TomlOption kDumpOptions[] = {
+    {"fnxf_xiii_2_frame_dump", &FLAGS_fnxf_xiii_2_frame_dump_storage_, nullptr, nullptr, 0, &DbgStrings::note_dump},
+    {"fnxf_xiii_2_frame_dump_frames", nullptr, &FLAGS_fnxf_xiii_2_frame_dump_frames_storage_, kDumpFrames,
+     int(std::size(kDumpFrames)), &DbgStrings::note_dump_frames},
+    {"fnxf_xiii_2_frame_dump_textures", &FLAGS_fnxf_xiii_2_frame_dump_textures_storage_, nullptr, nullptr, 0,
+     &DbgStrings::note_dump_textures},
+    {"fnxf_xiii_2_frame_dump_textures_max_kb", nullptr, &FLAGS_fnxf_xiii_2_frame_dump_textures_max_kb_storage_,
+     kDumpMaxKb, int(std::size(kDumpMaxKb)), &DbgStrings::note_dump_max_kb, &DbgStrings::dump_all, true},
+};
+struct OptionPage {
+  const TomlOption *options;
+  int count;
+  const char *DbgStrings::*title;
+};
+const OptionPage kOptionPages[] = {
+    {kLogOptions, int(std::size(kLogOptions)), &DbgStrings::logging},
+    {kDumpOptions, int(std::size(kDumpOptions)), &DbgStrings::frame_dump},
+};
+
+std::string OptionValue(const TomlOption &o, const Strings &t, const DbgStrings &d) {
+  if (o.flag)
+    return o.flag() ? t.on : t.off;
+  const int32_t v = o.number();
+  if (v == 0)
+    return o.zero ? d.*o.zero : t.off;
+  if (o.kb)
+    return v >= 1024 && v % 1024 == 0 ? std::to_string(v / 1024) + " MB" : std::to_string(v) + " KB";
+  return std::to_string(v);
+}
+
+// A flag switched; a number to the next (step 1) or previous (-1) choice, from the nearest one when the toml had
+// another value.
+void StepOption(const TomlOption &o, int step) {
+  if (o.flag) {
+    o.flag() = !o.flag();
+    return;
+  }
+  int32_t &v = o.number();
+  int i = 0;
+  while (i < o.count && o.choices[i] < v)
+    i++;
+  // between two choices (or past the last), "at" is a place half a step before the next larger one
+  const int at = i < o.count && o.choices[i] == v ? i : step > 0 ? i - 1 : i;
+  v = o.choices[((at + step) % o.count + o.count) % o.count];
+}
+
+// A page's options written into fnxf_xiii_2.toml: a top-level "name = ..." line of each replaced, or added before the
+// first table (or at the end); every other line kept as it was. The file is made when there is none.
+void SaveOptions(const OptionPage &page) {
+  const std::filesystem::path path = fnxf_xiii_2::renut_gpu::NextToExecutable("fnxf_xiii_2.toml");
+  std::vector<std::string> lines;
+  bool crlf = false;
+  {
+    std::ifstream in(path, std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+      if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+        crlf = true;
+      }
+      lines.push_back(line);
+    }
+  }
+  for (int n = 0; n < page.count; n++) {
+    const TomlOption &o = page.options[n];
+    const std::string text =
+        std::string(o.name) + " = " + (o.flag ? (o.flag() ? "true" : "false") : std::to_string(o.number()));
+    size_t table = lines.size();
+    bool done = false;
+    for (size_t i = 0; i < lines.size() && !done; i++) {
+      const std::string t = Trim(lines[i]);
+      if (!t.empty() && t[0] == '[') {
+        table = i;
+        break;
+      }
+      const size_t eq = t.find('=');
+      if (eq != std::string::npos && Trim(t.substr(0, eq)) == o.name) {
+        lines[i] = text;
+        done = true;
+      }
+    }
+    if (!done)
+      lines.insert(lines.begin() + ptrdiff_t(table), text);
+  }
+  std::string out;
+  for (const std::string &l : lines)
+    out += l + (crlf ? "\r\n" : "\n");
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  file.write(out.data(), std::streamsize(out.size()));
+  REXLOG_INFO("[menu] {} options written to {}{}", page.options[0].name, path.string(), file.good() ? "" : " (FAILED)");
+}
+
+// fnxf_xiii_2 (2026-12-05): Debug settings after Achievements.
+enum Row {
+  kRowLanguage, kRowHandheld, kRowDocked, kRowShared, kRowAchievements, kRowDebug, kRowReset, kRowStart, kRowCount
+};
+// fnxf_xiii_2 (2026-12-05): the Debug settings pages: the page (its rows: Check game files), the check running, its
+// result (Correct, Wrong, Missing: counts), and one of those as a list of files.
+// fnxf_xiii_2 (2026-12-05): and a page of options (the page's other rows: kOptionPages).
+enum DbgLevel { kDbgPage, kDbgChecking, kDbgResult, kDbgList, kDbgOptions };
+constexpr int kDbgRowCount = 1 + int(std::size(kOptionPages));  // Check game files, Logging options, Frame dump
+constexpr const char *kAssetsDir = "sdmc:/switch/fnxf_xiii-2/assets";
 // fnxf_xiii_2 (2026-11-07): the rows of a mode's settings page.
 // fnxf_xiii_2 (2026-12-02): a mode's page has Frame interval, Resolution and Dynamic resolution; the Shared page
 // (kShared) Anti-aliasing and Upscaler.
@@ -922,6 +1282,13 @@ bool ShowMenu(Settings &s, PadState &pad) {
     // fnxf_xiii_2 (2026-10-28): 0 the settings, 1 the achievements page (its two lists), 2 a list (list_all: every one).
     int level = 0, page_selected = 0, list_selected = 0;
     bool list_all = false;
+    // fnxf_xiii_2 (2026-12-05): the Debug settings pages (DbgLevel, -1: none open); the result page's row (0 correct,
+    // 1 wrong, 2 missing), the list's selected file; the check itself.
+    int dbg = -1, dbg_selected = 0, dbg_result_selected = 0, dbg_list_selected = 0;
+    AssetCheck check;
+    u64 dbg_drawn_at = 0;
+    int opt_page = 0, opt_selected = 0;  // kDbgOptions: kOptionPages' page, its row
+    bool opt_changed = false;            // an option changed since the toml was written
     bool dirty = true;
     int drawn = 0;  // both buffers drawn after a change
     u64 held_since = 0, last_repeat = 0;
@@ -963,6 +1330,92 @@ bool ShowMenu(Settings &s, PadState &pad) {
         last_repeat = now;
         down |= held_buttons;
       }
+      // fnxf_xiii_2 (2026-12-05): the Debug settings pages. + starts the game from them, except while the check runs.
+      if (dbg >= 0) {
+        const int vstep = (down & HidNpadButton_AnyDown) ? 1 : (down & HidNpadButton_AnyUp) ? -1 : 0;
+        if (dbg == kDbgChecking) {
+          check.Step(50.0);  // the card read in steps of about 50 ms: the page drawn between them
+          if (down & HidNpadButton_B) {
+            check.Cancel();
+            dbg = kDbgPage;
+            dirty = true;
+          } else if (check.state() != AssetCheck::State::kRunning) {
+            dbg = check.state() == AssetCheck::State::kDone ? kDbgResult : kDbgPage;
+            dbg_result_selected = 0;
+            if (check.state() == AssetCheck::State::kDone) {
+              REXLOG_INFO("[menu] game files checked against {}: {} correct, {} wrong, {} missing", AssetCheck::kListName,
+                          check.correct.size(), check.wrong.size(), check.missing.size());
+              int logged = 0;
+              for (const std::string &f : check.wrong)
+                if (logged++ < 50)
+                  REXLOG_INFO("[menu]   wrong: {}", f);
+              logged = 0;
+              for (const std::string &f : check.missing)
+                if (logged++ < 50)
+                  REXLOG_INFO("[menu]   missing: {}", f);
+            }
+            dirty = true;
+          } else if (armGetSystemTick() - dbg_drawn_at > freq / 4) {
+            dirty = true;  // the progress, 4 times a second
+          }
+        } else {
+          if (down & HidNpadButton_Plus)
+            break;
+          if (dbg == kDbgPage) {
+            if (vstep)
+              dbg_selected = (dbg_selected + kDbgRowCount + vstep) % kDbgRowCount;
+            if ((down & HidNpadButton_A) && dbg_selected >= 1) {
+              dbg = kDbgOptions;
+              opt_page = dbg_selected - 1;
+              opt_selected = 0;
+            } else if (down & HidNpadButton_A) {
+              check.Start(kAssetsDir);
+              dbg = check.state() == AssetCheck::State::kRunning ? kDbgChecking : kDbgPage;
+              if (check.state() == AssetCheck::State::kNoList)
+                REXLOG_INFO("[menu] game file check: no {} in {}", AssetCheck::kListName, kAssetsDir);
+            }
+            if (down & HidNpadButton_B) {
+              check.Cancel();  // the results go with the page
+              dbg = -1;
+            }
+          } else if (dbg == kDbgOptions) {
+            const OptionPage &page = kOptionPages[opt_page];
+            if (vstep)
+              opt_selected = (opt_selected + page.count + vstep) % page.count;
+            const int step = (down & HidNpadButton_AnyLeft) ? -1 : (down & (HidNpadButton_A | HidNpadButton_AnyRight)) ? 1 : 0;
+            if (step) {
+              StepOption(page.options[opt_selected], step);
+              opt_changed = true;
+              dirty = true;
+            }
+            if (down & HidNpadButton_B) {
+              if (opt_changed)
+                SaveOptions(page);
+              opt_changed = false;
+              dbg = kDbgPage;
+            }
+          } else if (dbg == kDbgResult) {
+            if (vstep)
+              dbg_result_selected = (dbg_result_selected + 3 + vstep) % 3;
+            if (down & HidNpadButton_A) {
+              dbg = kDbgList;
+              dbg_list_selected = 0;
+            }
+            if (down & HidNpadButton_B)
+              dbg = kDbgPage;
+          } else {
+            const std::vector<std::string> &files =
+                dbg_result_selected == 0 ? check.correct : dbg_result_selected == 1 ? check.wrong : check.missing;
+            const int n = int(files.size());
+            if (vstep && n)
+              dbg_list_selected = (dbg_list_selected + n + vstep) % n;
+            if (down & HidNpadButton_B)
+              dbg = kDbgResult;
+          }
+          if (down & (HidNpadButton_A | HidNpadButton_B) || vstep)
+            dirty = true;
+        }
+      } else
       // fnxf_xiii_2 (2026-11-07): a mode's settings page: Up / Down, Left / Right, B back (+ starts the game).
       if (sub >= 0) {
         if (down & HidNpadButton_Plus)
@@ -1038,6 +1491,12 @@ bool ShowMenu(Settings &s, PadState &pad) {
         sub_selected = 0;
         dirty = true;
       }
+      // fnxf_xiii_2 (2026-12-05): the Debug settings page.
+      if ((down & HidNpadButton_A) && selected == kRowDebug) {
+        dbg = kDbgPage;
+        dbg_selected = 0;
+        dirty = true;
+      }
       // fnxf_xiii_2 (2026-10-28): the achievements page.
       if ((down & HidNpadButton_A) && selected == kRowAchievements) {
         LoadAchievements();
@@ -1070,7 +1529,75 @@ bool ShowMenu(Settings &s, PadState &pad) {
         dirty = false;
         drawn = 0;
       }
-      if (have_fb && drawn < 2 && sub >= 0) {
+      if (have_fb && drawn < 2 && dbg >= 0) {
+        // fnxf_xiii_2 (2026-12-05): the Debug settings pages.
+        const DbgStrings &d = g_choices[s.language].dbg;
+        MenuText m;
+        m.arrows = false;
+        const std::string counts[3] = {std::to_string(check.correct.size()), std::to_string(check.wrong.size()),
+                                       std::to_string(check.missing.size())};
+        const char *const names[3] = {d.correct, d.wrong, d.missing};
+        const char *const notes[3] = {d.note_correct, d.note_wrong, d.note_missing};
+        if (dbg == kDbgPage) {
+          m.title = d.title;
+          m.rows.push_back({d.check, "", true});
+          m.rows.push_back({d.logging, "", true});
+          m.rows.push_back({d.frame_dump, "", true});
+          m.selected = dbg_selected;
+          m.note = dbg_selected == 1 ? d.note_logging : dbg_selected == 2 ? d.note_frame_dump
+                   : check.state() == AssetCheck::State::kNoList ? d.no_list : d.note_check;
+          m.footer = d.footer_page;
+        } else if (dbg == kDbgOptions) {
+          // the options by their toml names, with their values
+          const Strings &t = g_choices[s.language].strings;
+          const OptionPage &page = kOptionPages[opt_page];
+          m.title = d.*page.title;
+          m.arrows = true;
+          for (int i = 0; i < page.count; i++)
+            m.rows.push_back({page.options[i].name, OptionValue(page.options[i], t, d), true});
+          m.selected = opt_selected;
+          m.note = d.*page.options[opt_selected].note;
+          m.footer = d.footer_logging;
+        } else if (dbg == kDbgChecking) {
+          m.title = d.checking;
+          const size_t total = check.FileCount(), done = std::min(check.FilesDone() + 1, total);
+          m.rows.push_back({d.file, std::to_string(done) + " / " + std::to_string(total), true});
+          for (int i = 0; i < 3; i++)
+            m.rows.push_back({names[i], counts[i], true});
+          m.selected = 0;
+          m.note = check.CurrentFile().empty()
+                       ? std::string()
+                       : check.CurrentFile() + "  (" + std::to_string(check.CurrentPercent()) + "%)";
+          m.footer = d.footer_checking;
+          dbg_drawn_at = armGetSystemTick();
+        } else if (dbg == kDbgResult) {
+          m.title = d.title;
+          for (int i = 0; i < 3; i++)
+            m.rows.push_back({names[i], counts[i], true});
+          m.selected = dbg_result_selected;
+          m.note = notes[dbg_result_selected];
+          m.footer = d.footer_page;
+        } else {
+          // 15 files at a time, the selected one kept in view (as the achievement lists).
+          m.plain = true;
+          const std::vector<std::string> &files =
+              dbg_result_selected == 0 ? check.correct : dbg_result_selected == 1 ? check.wrong : check.missing;
+          m.title = std::string(names[dbg_result_selected]) + "  \xC2\xB7  " + counts[dbg_result_selected];
+          constexpr int kVisible = 15;
+          const int n = int(files.size());
+          const int first = std::clamp(dbg_list_selected - kVisible / 2, 0, std::max(n - kVisible, 0));
+          for (int i = first; i < std::min(n, first + kVisible); i++)
+            m.rows.push_back({files[i], "", true});
+          m.selected = dbg_list_selected - first;
+          m.note = n ? notes[dbg_result_selected] : d.none;
+          m.footer = d.footer_list;
+        }
+        u32 stride = 0;
+        auto *pixels = static_cast<uint32_t *>(framebufferBegin(&fb, &stride));
+        screen.DrawMenu(pixels, stride / 4, m);
+        sfb.End();
+        drawn++;
+      } else if (have_fb && drawn < 2 && sub >= 0) {
         // fnxf_xiii_2 (2026-11-07): a mode's settings page.
         const Strings &t = g_choices[s.language].strings;
         MenuText m;
@@ -1178,6 +1705,7 @@ bool ShowMenu(Settings &s, PadState &pad) {
         m.rows.push_back({t.docked, "", true});
         m.rows.push_back({t.shared, "", true});  // fnxf_xiii_2 (2026-12-02)
         m.rows.push_back({g_choices[s.language].ach.row, "", true});  // fnxf_xiii_2 (2026-10-28)
+        m.rows.push_back({g_choices[s.language].dbg.row, "", true});  // fnxf_xiii_2 (2026-12-05)
         m.rows.push_back({t.reset, "", true});
         m.rows.push_back({t.start, "", true});
         m.selected = selected;
@@ -1191,6 +1719,7 @@ bool ShowMenu(Settings &s, PadState &pad) {
           break;
         case kRowShared: m.note = t.note_shared; break;  // fnxf_xiii_2 (2026-12-02)
         case kRowAchievements: m.note = g_choices[s.language].ach.note_row; break;
+        case kRowDebug: m.note = g_choices[s.language].dbg.note_row; break;  // fnxf_xiii_2 (2026-12-05)
         case kRowReset: m.note = t.note_reset; break;
         default: m.note = t.note_start; break;
         }
@@ -1200,11 +1729,13 @@ bool ShowMenu(Settings &s, PadState &pad) {
         screen.DrawMenu(pixels, stride / 4, m);
         sfb.End();
         drawn++;
-      } else {
+      } else if (dbg != kDbgChecking) {  // fnxf_xiii_2 (2026-12-05): no sleep between the check's steps
         svcSleepThread(16'000'000);
       }
     }
     sfb.Close();
+    if (keep_going && opt_changed)  // fnxf_xiii_2 (2026-12-05): + on a page of options
+      SaveOptions(kOptionPages[opt_page]);
   }
   if (pl)
     plExit();
