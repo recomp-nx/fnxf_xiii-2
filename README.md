@@ -160,7 +160,8 @@ List of DLCs that gives you access to whole post release content, not obligatory
 | Serah's Outfit: Style & Steel | `964BB3DE37549CFBED10D175F281D20B1C12BB2E53` |
 | Serah's Outfit: N7 Armor | `D9F4772A042CF18484A4DA956836CB4A341B01E353` |
 
-There were more DLCs released, but all of them are inside DLC Bundle Pack.
+There were more DLCs released, but all of them are inside DLC Bundle Pack. If you will install them anyway, expect crash at boot.
+
 DLC full file tree:
 ```
 switch
