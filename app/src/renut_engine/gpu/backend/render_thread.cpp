@@ -20,6 +20,7 @@
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/fnxf_xiii_2_renut_tuning.h"
+#include "fnxf_xiii_2_once.h"  // fnxf_xiii_2 (2026-12-16)
 #if defined(__SWITCH__)
 #include "profiler/switch_cpu_profiler.h"  // fnxf_xiii_2 (2026-10-24): MarkSlowFrameCompanion
 #endif
@@ -112,13 +113,19 @@ std::condition_variable g_done_cv;  // work done: frames, fences, drains; or sto
 // state it waits for changes under g_mutex too, so no signal it needs is skipped.
 int g_done_waiters = 0;
 bool DoneNotifyAll() {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_renut_done_notify_waiters);
-  return !on;
+  static std::atomic<int8_t> on{-1};  // fnxf_xiii_2 (2026-12-16): fnxf_xiii_2_once.h
+  return !fnxf_xiii_2::OnceFlag(on, [] { return REXCVAR_GET(fnxf_xiii_2_renut_done_notify_waiters); });
 }
 // fnxf_xiii_2 (2026-10-20, from sa2-nx, fnxf_xiii_2_renut_wake_batch): the draws queued before a sleeping render thread is woken (1: each).
 size_t WakeBatch() {
-  static const size_t n = size_t(std::max(1, int(REXCVAR_GET(fnxf_xiii_2_renut_wake_batch))));
-  return n;
+  // fnxf_xiii_2 (2026-12-16): 0 until the first call (no guard's load-acquire at each push: fnxf_xiii_2_once.h)
+  static std::atomic<int32_t> n{0};
+  int32_t v = n.load(std::memory_order_relaxed);
+  if (v == 0) [[unlikely]] {
+    v = std::max(1, int(REXCVAR_GET(fnxf_xiii_2_renut_wake_batch)));
+    n.store(v, std::memory_order_relaxed);
+  }
+  return size_t(v);
 }
 std::vector<Item> g_queue;
 // fnxf_xiii_2 (2026-11-18, renut_nx_ultimate_base port 105, fnxf_xiii_2_renut_lockfree_queue; dishonored-nx's, sa2-nx's of

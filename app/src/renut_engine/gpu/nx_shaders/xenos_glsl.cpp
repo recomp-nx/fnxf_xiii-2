@@ -20,7 +20,7 @@ namespace renut::nxs {
 
 namespace {
 // Bump when the translation changes in a way the header's text does not show (shader_recompiler.cpp).
-constexpr uint64_t kTranslatorVersion = 11;  // 11 (2026-11-20): the previous-frame textures of a vertex shader (MotionVectorPass: last frame's bone texture for FSR 3.1); 10: ShadowGatherPass, dynamic resolution a compile-time switch (constant 914 bit 0, 2026-11-19); 9: the motion vectors a compile-time switch (constant 914 bit 2, 2026-11-16); 8: StageInterfacePasses keeps used inputs (2026-11-10); 7: r32 and up declared (fnxf_xiii_2, 2026-11-10); 2: TrimUnusedFunctions; 3: the fnxf_xiii_2_ names in the GLSL (2026-10-22);
+constexpr uint64_t kTranslatorVersion = 12;  // 12: fnxf_xiii_2_pred_select knows its branch's predicate inside it (2026-12-16, from mf2_nx); 11 (2026-11-20): the previous-frame textures of a vertex shader (MotionVectorPass: last frame's bone texture for FSR 3.1); 10: ShadowGatherPass, dynamic resolution a compile-time switch (constant 914 bit 0, 2026-11-19); 9: the motion vectors a compile-time switch (constant 914 bit 2, 2026-11-16); 8: StageInterfacePasses keeps used inputs (2026-11-10); 7: r32 and up declared (fnxf_xiii_2, 2026-11-10); 2: TrimUnusedFunctions; 3: the fnxf_xiii_2_ names in the GLSL (2026-10-22);
                                             // 4: the old deko3d passes (2026-10-23); 5: MotionVectorPass (2026-11-06);
                                             // 6: the bound 2D fetches' descriptor word (dynamic resolution, 2026-11-07)
 }  // namespace
