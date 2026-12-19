@@ -47,7 +47,9 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 # first run's name here.
 INLINE_RESTORE = 'inline_leaves.py --restore'
 DRAW_SKIP_RESTORE = 'draw_skip.py --restore'  # fnxf_xiii_2 (2026-11-19): its lines out before the passes that read the code
-PASSES = [DRAW_SKIP_RESTORE, INLINE_RESTORE, 'vec_byteswap.py', 'vperm_one_source.py',
+PASSES = [DRAW_SKIP_RESTORE, INLINE_RESTORE,
+          'dead_lr_stores.py --restore',  # fnxf_xiii_2 (2026-12-19, from mf2_nx): the other passes see the generator's return-address stores
+          'vec_byteswap.py', 'vperm_one_source.py',
           'ro_constants.py',  # fnxf_xiii_2 (2026-11-18, C-1): loads from the image's read-only data folded (main module only)
           'float_loads.py', 'vsel_neon.py', 'vec_neon_forms.py',
           'spin_yields.py',  # fnxf_xiii_2 (2026-11-10): app/spin_yields.txt (before the loop passes, which it reads)
@@ -63,6 +65,9 @@ PASSES = [DRAW_SKIP_RESTORE, INLINE_RESTORE, 'vec_byteswap.py', 'vperm_one_sourc
           'single_floats.py',  # fnxf_xiii_2 (2026-11-18, C-2): single arithmetic in float where the inputs are proven single (exact)
           'ro_constants_cfg.py',  # fnxf_xiii_2 (2026-11-18, C-1): the float constants behind a label (loop heads)
           'dead_ctx_defs.py',  # fnxf_xiii_2 (2026-11-19): guest register writes nothing can read (main module only)
+          # fnxf_xiii_2 (2026-12-19, from mf2_nx): return-address stores nothing reads left out (REX_LR_DEAD; after direct_calls and
+          # the locals, before inline_leaves' copies: the calls it reasons about are the __imp__ ones)
+          'dead_lr_stores.py',
           'inline_leaves.py', 'store_cards.py', 'inline_memcalls.py',
           'rw_log_pch.py',
           'draw_skip.py']  # fnxf_xiii_2 (2026-11-19): the draw loop's skip check (main module only), last  # fnxf_xiii_2 (2026-11-18): the read / write logging block in the pch (nothing without REX_RW_LOG)
@@ -186,7 +191,7 @@ def main():
     pch = open(os.path.join(a.gen, pchs[0]), encoding='utf-8').read()
     for macro in ('REX_BSWAP128', 'REX_SHUFFLE_TABLE', 'REX_VPERM1', 'REX_LOAD_F32', 'REX_VSEL', 'REX_SLLV31',
                   'REX_CVT_SCALED', 'REX_VUPKD3D_COLOR', 'REX_CARD', 'REX_SPIN_YIELD', 'REX_GUEST_VOLATILE',
-                  'REX_LOOP_BARRIER', 'REX_LOOP_LOCAL', 'REX_LEAF_LOCAL', 'REX_MEMCPY_CONST', 'REX_MSR_FENCE'):
+                  'REX_LOOP_BARRIER', 'REX_LOOP_LOCAL', 'REX_LEAF_LOCAL', 'REX_MEMCPY_CONST', 'REX_MSR_FENCE', 'REX_LR_DEAD'):
         if '#define ' + macro not in pch and '#define ' + macro + '(' not in pch:
             sys.exit('post_codegen_switch: the pch has no %s after the passes' % macro)
     with open(stamp_path, 'w', encoding='utf-8') as f:
