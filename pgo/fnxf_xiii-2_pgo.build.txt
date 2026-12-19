@@ -1,0 +1,29 @@
+# fnxf_xiii_2 build info (build_switch.py): what fnxf_xiii-2_pgo.nro was built from and with.
+# A profile (pgo/) made with a profiling build fits only code compiled the same way: the same GCC
+# version, the same libraries (headers inlined into the code), the same sources and default.xex.
+
+date: 2026-12-19 15:20
+mode: profiling build (--pgo generate)
+
+[tools]
+host: Windows 11 (AMD64), python 3.14.6
+devkitA64 gcc: aarch64-none-elf-gcc.exe (devkitA64) 16.1.0
+devkitA64 ld: GNU ld (GNU Binutils) 2.46.0.20260210
+cmake: cmake version 4.4.4
+ninja: 1.13.2
+rexglue: built from sdk/, 0.10.0.0-dev.unknown
+
+[devkitPro packages used]
+# the packages this build read files of: 562 files under DEVKITPRO used, 562 of them in a package
+deko3d-0.5.0-1
+devkita64-binutils-2.46.0-1
+devkita64-gcc-16.1.0-1
+devkita64-newlib-4.6.0.20260123-4
+libnx-4.12.0-1
+switch-libzstd-1.5.7-1
+switch-zlib-1.3.1-1
+
+[inputs: SHA-256]
+default.xex: 645745df61ea4466157dda317e0191424ccd47db46ee10f54c79db340dcdfe3b
+generated code (app/generated/default): 0077350ea308ea9bcdca7289fb3080d170251595fb471350783b711b1675b08a
+project sources (app/src, app/cmake, app/CMakeLists.txt, app/*.toml, sdk/src, sdk/include, sdk/cmake, tools/switch): 22280858b49b5a098a6287bfb613b4d7e7ca95a04f0108afb8568d2b7dd3f353
