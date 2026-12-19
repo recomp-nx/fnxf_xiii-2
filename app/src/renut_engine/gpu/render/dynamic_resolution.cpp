@@ -2,6 +2,7 @@
  * @file    gpu/render/dynamic_resolution.cpp
  * @brief   fnxf_xiii_2 (2026-11-07): dynamic resolution of the scene (dynamic_resolution.h).
  */
+#include "fnxf_xiii_2_once.h"  // fnxf_xiii_2 (2026-12-19, from mf2_nx)
 #include "renut_engine/gpu/render/dynamic_resolution.h"
 
 #include <algorithm>
@@ -223,7 +224,12 @@ void Init() {
 }  // namespace
 
 bool DrsOn() {
-  Init();
+  // fnxf_xiii_2 (2026-12-19, from mf2_nx): Init's function-local guard is a load-acquire at every call (fnxf_xiii_2_once.h); asked at every draw.
+  static std::atomic<int8_t> inited{-1};
+  fnxf_xiii_2::OnceFlag(inited, [] {
+    Init();
+    return true;
+  });
   return g.on.load(std::memory_order_relaxed);
 }
 
