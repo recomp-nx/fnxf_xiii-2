@@ -35,10 +35,6 @@ namespace rex::thread {
 
 using namespace rex::literals;
 
-#if REX_PLATFORM_ANDROID
-void AndroidInitialize();
-void AndroidShutdown();
-#endif
 
 // This is more like an Event with self-reset when returning from Wait()
 class Fence {

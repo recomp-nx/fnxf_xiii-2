@@ -186,6 +186,14 @@ set(FNXF_XIII_2_SOURCES
     # src/cpu/fnxf_xiii_2_move_floor_diag.cpp  # fnxf_xiii_2 (2026-11-01): fnxf_xiii_2_diag_move_floor, the boat's clips and bodies  [fnxf_xiii_2 (2026-11-09): FF XIII hooks, out until ported]
     src/cpu/fnxf_xiii_2_indirect_census.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_diag_indirect_census
     src/cpu/fnxf_xiii_2_native_biquad.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_native_biquad (the audio effect filter sub_82A34BB0)
+    src/cpu/fnxf_xiii_2_native_effect_tracks.cpp  # fnxf_xiii_2 (2026-12-20): fnxf_xiii_2_native_effect_tracks, sub_828E2BA8 and its helpers (_claude/effect_tracks)
+    src/cpu/fnxf_xiii_2_native_reverb.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the reverb sub_82BB4008 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_pan.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the mono-to-six pan sub_82B99580 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_gain.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the gain sub_82B99D88 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_upmix.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the upmix sub_82B99990 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_resample.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the resampler sub_82BACAC0 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_filter.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the filter sub_82BAF138 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_memcpy.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the forward copy sub_82B62AC0 (_claude/native_audio)
     # src/cpu/fnxf_xiii_2_object_diag.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_diag_objects. TEMPORARY (its hooks keep seven functions from direct calls)
     # src/cpu/fnxf_xiii_2_rw_log.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_diag_rw_log (with app/rw_log_on.txt). TEMPORARY
     # src/cpu/fnxf_xiii_2_rw_jobs.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_diag_rw_jobs (with app/rw_log_on.txt). TEMPORARY
