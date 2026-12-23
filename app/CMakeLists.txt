@@ -272,6 +272,21 @@ if(FNXF_XIII_2_PORTABLE_FP)
     message(STATUS "fnxf_xiii_2: FNXF_XIII_2_PORTABLE_FP: the portable instruction helpers (diagnostic)")
 endif()
 
+# fnxf_xiii_2 (2026-12-23, from FNXF XIII-LR): the prefetch rules in the generated code (tools/prefetch_ahead.py,
+# app/config/prefetch_ahead.txt, from the memtrace search on two Xenia recordings of XIII-2), compiled in with no
+# run-time test. OFF: the statements are nothing. FNXF_XIII_2_PREFETCH_AHEAD_L2: every rule's line into the L2 only.
+option(FNXF_XIII_2_PREFETCH_AHEAD "The prefetch rules in the generated code" ON)
+option(FNXF_XIII_2_PREFETCH_AHEAD_L2 "With FNXF_XIII_2_PREFETCH_AHEAD: every rule's line into the L2 only (a measurement)" OFF)
+foreach(_t fnxf_xiii_2 fnxf_xiii_2_recomp)
+    if(TARGET ${_t} AND FNXF_XIII_2_PREFETCH_AHEAD)
+        target_compile_definitions(${_t} PRIVATE FNXF_XIII_2_PREFETCH_AHEAD=1)
+        if(FNXF_XIII_2_PREFETCH_AHEAD_L2)
+            target_compile_definitions(${_t} PRIVATE FNXF_XIII_2_PREFETCH_AHEAD_L2=1)
+        endif()
+    endif()
+endforeach()
+message(STATUS "fnxf_xiii_2: prefetch rules ${FNXF_XIII_2_PREFETCH_AHEAD} (L2 only: ${FNXF_XIII_2_PREFETCH_AHEAD_L2})")
+
 target_include_directories(fnxf_xiii_2 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${REXSDK_DIR}/src/core"
     "${REXSDK_DIR}/thirdparty/stb")  # fnxf_xiii_2 (2026-10-25): stb_image for the language pack's glyphs
 # fnxf_xiii_2 (2026-10-23): native zlib for the game's decompression (src/cpu/fnxf_xiii_2_native_zlib.cpp).
