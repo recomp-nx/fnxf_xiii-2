@@ -110,6 +110,11 @@ def events(line, dead):
             mm = MFLR_LOCAL.match(line)
             if not (mm and mm.group(1) in dead):
                 ev.append((R,))
+    # fnxf_xiii_2 (2026-12-23, found in TW2's tree): a promoted call (tools/indirect_calls.py) is one call, direct or else indirect:
+    # one unknown call. Its parts taken one after the other looked like lr read after a call, which kept lr live at every
+    # function's exits (42,063 stores left out here, about 32,000 more now).
+    if 'REX_PROMOTED_IS(' in rest and 'ctx.lr' not in line:
+        return [(U,)]
     if any(u in rest for u in UNKNOWN):
         ev.append((U,))
     h = lds.HOOK_CALL.match(rest)

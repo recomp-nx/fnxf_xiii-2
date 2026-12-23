@@ -67,12 +67,6 @@ REXCVAR_DECLARE(bool, log_diagnostics);  // fnxf_xiii_2 (2026-10-24): sdk/src/sy
 
 #include <sched.h>
 
-#if REX_PLATFORM_ANDROID
-#include <dlfcn.h>
-
-#include <rex/main_android.h>
-#include <rex/string.h>
-#endif
 
 #if REX_PLATFORM_LINUX
 // SIGEV_THREAD_ID in timer_create(...) is a Linux extension
@@ -107,32 +101,6 @@ REXCVAR_DEFINE_INT32(thread_multiwait_safety_ms, 20, "Threading",
 
 namespace rex::thread {
 
-#if REX_PLATFORM_ANDROID
-// May be null if no dynamically loaded functions are required.
-static void* android_libc_;
-// API 26+.
-static int (*android_pthread_getname_np_)(pthread_t pthread, char* buf, size_t n);
-
-void AndroidInitialize() {
-  if (rex::GetAndroidApiLevel() >= 26) {
-    android_libc_ = dlopen("libc.so", RTLD_NOW);
-    assert_not_null(android_libc_);
-    if (android_libc_) {
-      android_pthread_getname_np_ = reinterpret_cast<decltype(android_pthread_getname_np_)>(
-          dlsym(android_libc_, "pthread_getname_np"));
-      assert_not_null(android_pthread_getname_np_);
-    }
-  }
-}
-
-void AndroidShutdown() {
-  android_pthread_getname_np_ = nullptr;
-  if (android_libc_) {
-    dlclose(android_libc_);
-    android_libc_ = nullptr;
-  }
-}
-#endif
 
 template <typename _Rep, typename _Period>
 inline timespec DurationToTimeSpec(std::chrono::duration<_Rep, _Period> duration) {
@@ -148,12 +116,6 @@ inline timespec DurationToTimeSpec(std::chrono::duration<_Rep, _Period> duration
 enum class SignalType {
   kThreadSuspend,
   kThreadUserCallback,
-#if REX_PLATFORM_ANDROID
-  // pthread_cancel is not available on Android, using a signal handler for
-  // simplified PTHREAD_CANCEL_ASYNCHRONOUS-like behavior - not disabling
-  // cancellation currently, so should be enough.
-  kThreadTerminate,
-#endif
   k_Count
 };
 
@@ -1210,9 +1172,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
 #else
     sem_init(&suspend_sem_, 0, 0);
 #endif
-#if REX_PLATFORM_ANDROID
-    android_pre_api_26_name_[0] = '\0';
-#endif
   }
   bool Initialize(Thread::CreationParameters params, ThreadStartData* start_data) {
     start_data->create_suspended = params.create_suspended;
@@ -1339,9 +1298,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
 #else
     sem_init(&suspend_sem_, 0, 0);
 #endif
-#if REX_PLATFORM_ANDROID
-    android_pre_api_26_name_[0] = '\0';
-#endif
   }
 
   virtual ~PosixCondition() {
@@ -1357,23 +1313,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
     auto result = std::array<char, 17>{'\0'};
     std::unique_lock<std::mutex> lock(state_mutex_);
     if (state_ != State::kUninitialized && state_ != State::kFinished) {
-#if REX_PLATFORM_ANDROID
-      // pthread_getname_np was added in API 26 - below that, store the name in
-      // this object, which may be only modified through Xenia threading, but
-      // should be enough in most cases.
-      if (android_pthread_getname_np_) {
-        if (android_pthread_getname_np_(thread_, result.data(), result.size() - 1) != 0) {
-          assert_always();
-        }
-      } else {
-        std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
-        rex::string::copy_truncating(result.data(), android_pre_api_26_name_, result.size());
-      }
-#else
       if (pthread_getname_np(thread_, result.data(), result.size() - 1) != 0) {
         assert_always();
       }
-#endif
     }
     return std::string(result.data());
   }
@@ -1390,22 +1332,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
 #else
       pthread_setname_np(thread_, std::string(name).c_str());
 #endif
-#if REX_PLATFORM_ANDROID
-      SetAndroidPreApi26Name(name);
-#endif
     }
   }
 
-#if REX_PLATFORM_ANDROID
-  void SetAndroidPreApi26Name(const std::string_view name) {
-    if (android_pthread_getname_np_) {
-      return;
-    }
-    std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
-    rex::string::copy_truncating(android_pre_api_26_name_, name,
-                                 rex::countof(android_pre_api_26_name_));
-  }
-#endif
 
 #if defined(__APPLE__)
   uint32_t system_id() const { return static_cast<uint32_t>(pthread_mach_thread_np(thread_)); }
@@ -1442,15 +1371,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
     return (uint64_t(1) << cpu_count) - 1;
 #else
     cpu_set_t cpu_set;
-#if REX_PLATFORM_ANDROID
-    if (sched_getaffinity(pthread_gettid_np(thread_), sizeof(cpu_set_t), &cpu_set) != 0) {
-      assert_always();
-    }
-#else
     if (pthread_getaffinity_np(thread_, sizeof(cpu_set_t), &cpu_set) != 0) {
       assert_always();
     }
-#endif
     uint64_t result = 0;
     auto cpu_count = std::min(CPU_SETSIZE, 64);
     for (int i = 0; i < cpu_count; i++) {
@@ -1476,15 +1399,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
         CPU_SET(i, &cpu_set);
       }
     }
-#if REX_PLATFORM_ANDROID
-    if (sched_setaffinity(pthread_gettid_np(thread_), sizeof(cpu_set_t), &cpu_set) != 0) {
-      assert_always();
-    }
-#else
     if (pthread_setaffinity_np(thread_, sizeof(cpu_set_t), &cpu_set) != 0) {
       assert_always();
     }
-#endif
 #endif
   }
 
@@ -1560,12 +1477,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
 #else
     sigval value{};
     value.sival_ptr = this;
-#if REX_PLATFORM_ANDROID
-    int result = sigqueue(pthread_gettid_np(thread_),
-                          GetSystemSignal(SignalType::kThreadUserCallback), value);
-#else
     int result = pthread_sigqueue(thread_, GetSystemSignal(SignalType::kThreadUserCallback), value);
-#endif
 #endif
     if (result != 0) {
       REXSYS_WARN("QueueUserCallback: signal delivery failed ({})", result);
@@ -1715,15 +1627,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
     if (is_current_thread) {
       pthread_exit(reinterpret_cast<void*>(exit_code));
     } else {
-#if REX_PLATFORM_ANDROID
-      if (pthread_kill(thread_, GetSystemSignal(SignalType::kThreadTerminate)) != 0) {
-        assert_always();
-      }
-#else
       if (pthread_cancel(thread_) != 0) {
         assert_always();
       }
-#endif
     }
   }
 
@@ -1790,12 +1696,6 @@ class PosixCondition<Thread> : public PosixConditionBase {
   std::mutex wake_mutex_;
   PosixConditionBase* wake_cond_ = nullptr;
   WakePoint* wake_point_ = nullptr;
-#if REX_PLATFORM_ANDROID
-  // Name accessible via name() on Android before API 26 which added
-  // pthread_getname_np.
-  mutable std::mutex android_pre_api_26_name_mutex_;
-  char android_pre_api_26_name_[16];
-#endif
 };
 
 class PosixWaitHandle {
@@ -2249,11 +2149,9 @@ class PosixThread : public PosixConditionHandle<Thread> {
 thread_local PosixThread* current_thread_ = nullptr;
 
 void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
-#if !REX_PLATFORM_ANDROID
   if (pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, nullptr) != 0) {
     assert_always();
   }
-#endif
   set_current_thread_name("");
 
 #if defined(__SWITCH__)
@@ -2318,9 +2216,6 @@ std::unique_ptr<Thread> Thread::Create(CreationParameters params,
                                        std::function<void()> start_routine) {
   install_signal_handler(SignalType::kThreadSuspend);
   install_signal_handler(SignalType::kThreadUserCallback);
-#if REX_PLATFORM_ANDROID
-  install_signal_handler(SignalType::kThreadTerminate);
-#endif
   auto thread = std::make_unique<PosixThread>();
   if (!thread->Initialize(params, std::move(start_routine)))
     return nullptr;
@@ -2337,9 +2232,6 @@ Thread* Thread::GetCurrentThread() {
   // process-wide signal handlers used by suspend/APC machinery.
   install_signal_handler(SignalType::kThreadSuspend);
   install_signal_handler(SignalType::kThreadUserCallback);
-#if REX_PLATFORM_ANDROID
-  install_signal_handler(SignalType::kThreadTerminate);
-#endif
 
   // Should take this route only for threads not created by Thread::Create.
   // The only thread not created by Thread::Create should be the main thread.
@@ -2372,11 +2264,6 @@ void set_current_thread_name(const std::string_view name) {
 #else
   pthread_setname_np(pthread_self(), std::string(name).c_str());
 #endif
-#if REX_PLATFORM_ANDROID
-  if (!android_pthread_getname_np_ && current_thread_) {
-    current_thread_->condition().SetAndroidPreApi26Name(name);
-  }
-#endif
 }
 
 static void signal_handler(int signal, siginfo_t* /*info*/, void* /*context*/) {
@@ -2391,11 +2278,6 @@ static void signal_handler(int signal, siginfo_t* /*info*/, void* /*context*/) {
       // Callbacks are drained from alertable waits in normal thread context.
       // This signal is only used as a wakeup hint.
     } break;
-#if REX_PLATFORM_ANDROID
-    case SignalType::kThreadTerminate: {
-      pthread_exit(reinterpret_cast<void*>(-1));
-    } break;
-#endif
     default:
       assert_always();
   }

@@ -50,10 +50,6 @@ Dst Reinterpret(const Src& REX_RESTRICT_VAR src) {
   return dst;
 }
 
-#if REX_PLATFORM_ANDROID
-void AndroidInitialize();
-void AndroidShutdown();
-#endif
 
 // Returns the native page size of the system, in bytes.
 // This should be ~4KiB.

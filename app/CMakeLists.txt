@@ -186,6 +186,14 @@ set(FNXF_XIII_2_SOURCES
     # src/cpu/fnxf_xiii_2_move_floor_diag.cpp  # fnxf_xiii_2 (2026-11-01): fnxf_xiii_2_diag_move_floor, the boat's clips and bodies  [fnxf_xiii_2 (2026-11-09): FF XIII hooks, out until ported]
     src/cpu/fnxf_xiii_2_indirect_census.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_diag_indirect_census
     src/cpu/fnxf_xiii_2_native_biquad.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_native_biquad (the audio effect filter sub_82A34BB0)
+    src/cpu/fnxf_xiii_2_native_effect_tracks.cpp  # fnxf_xiii_2 (2026-12-20): fnxf_xiii_2_native_effect_tracks, sub_828E2BA8 and its helpers (_claude/effect_tracks)
+    src/cpu/fnxf_xiii_2_native_reverb.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the reverb sub_82BB4008 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_pan.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the mono-to-six pan sub_82B99580 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_gain.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the gain sub_82B99D88 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_upmix.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the upmix sub_82B99990 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_resample.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the resampler sub_82BACAC0 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_filter.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the filter sub_82BAF138 (_claude/native_audio)
+    src/cpu/fnxf_xiii_2_native_memcpy.cpp  # fnxf_xiii_2 (2026-12-21): fnxf_xiii_lr's native, the forward copy sub_82B62AC0 (_claude/native_audio)
     # src/cpu/fnxf_xiii_2_object_diag.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_diag_objects. TEMPORARY (its hooks keep seven functions from direct calls)
     # src/cpu/fnxf_xiii_2_rw_log.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_diag_rw_log (with app/rw_log_on.txt). TEMPORARY
     # src/cpu/fnxf_xiii_2_rw_jobs.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_diag_rw_jobs (with app/rw_log_on.txt). TEMPORARY
@@ -263,6 +271,21 @@ if(FNXF_XIII_2_PORTABLE_FP)
     endforeach()
     message(STATUS "fnxf_xiii_2: FNXF_XIII_2_PORTABLE_FP: the portable instruction helpers (diagnostic)")
 endif()
+
+# fnxf_xiii_2 (2026-12-23, from FNXF XIII-LR): the prefetch rules in the generated code (tools/prefetch_ahead.py,
+# app/config/prefetch_ahead.txt, from the memtrace search on two Xenia recordings of XIII-2), compiled in with no
+# run-time test. OFF: the statements are nothing. FNXF_XIII_2_PREFETCH_AHEAD_L2: every rule's line into the L2 only.
+option(FNXF_XIII_2_PREFETCH_AHEAD "The prefetch rules in the generated code" ON)
+option(FNXF_XIII_2_PREFETCH_AHEAD_L2 "With FNXF_XIII_2_PREFETCH_AHEAD: every rule's line into the L2 only (a measurement)" OFF)
+foreach(_t fnxf_xiii_2 fnxf_xiii_2_recomp)
+    if(TARGET ${_t} AND FNXF_XIII_2_PREFETCH_AHEAD)
+        target_compile_definitions(${_t} PRIVATE FNXF_XIII_2_PREFETCH_AHEAD=1)
+        if(FNXF_XIII_2_PREFETCH_AHEAD_L2)
+            target_compile_definitions(${_t} PRIVATE FNXF_XIII_2_PREFETCH_AHEAD_L2=1)
+        endif()
+    endif()
+endforeach()
+message(STATUS "fnxf_xiii_2: prefetch rules ${FNXF_XIII_2_PREFETCH_AHEAD} (L2 only: ${FNXF_XIII_2_PREFETCH_AHEAD_L2})")
 
 target_include_directories(fnxf_xiii_2 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${REXSDK_DIR}/src/core"
     "${REXSDK_DIR}/thirdparty/stb")  # fnxf_xiii_2 (2026-10-25): stb_image for the language pack's glyphs

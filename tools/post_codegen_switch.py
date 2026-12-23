@@ -49,6 +49,7 @@ INLINE_RESTORE = 'inline_leaves.py --restore'
 DRAW_SKIP_RESTORE = 'draw_skip.py --restore'  # fnxf_xiii_2 (2026-11-19): its lines out before the passes that read the code
 PASSES = [DRAW_SKIP_RESTORE, INLINE_RESTORE,
           'dead_lr_stores.py --restore',  # fnxf_xiii_2 (2026-12-19, from mf2_nx): the other passes see the generator's return-address stores
+          'prefetch_ahead.py --restore',  # fnxf_xiii_2 (2026-12-23, from FNXF XIII-LR): no other pass sees the prefetch statements (put in last)
           'vec_byteswap.py', 'vperm_one_source.py',
           'ro_constants.py',  # fnxf_xiii_2 (2026-11-18, C-1): loads from the image's read-only data folded (main module only)
           'float_loads.py', 'vsel_neon.py', 'vec_neon_forms.py',
@@ -69,8 +70,12 @@ PASSES = [DRAW_SKIP_RESTORE, INLINE_RESTORE,
           # the locals, before inline_leaves' copies: the calls it reasons about are the __imp__ ones)
           'dead_lr_stores.py',
           'inline_leaves.py', 'store_cards.py', 'inline_memcalls.py',
-          'rw_log_pch.py',
-          'draw_skip.py']  # fnxf_xiii_2 (2026-11-19): the draw loop's skip check (main module only), last  # fnxf_xiii_2 (2026-11-18): the read / write logging block in the pch (nothing without REX_RW_LOG)
+          'rw_log_pch.py',  # fnxf_xiii_2 (2026-11-18): the read / write logging block in the pch (nothing without REX_RW_LOG)
+          'draw_skip.py',  # fnxf_xiii_2 (2026-11-19): the draw loop's skip check (main module only)
+          # fnxf_xiii_2 (2026-12-23, from FNXF XIII-LR): the prefetch rules of app/config/prefetch_ahead.txt at their guest loads;
+          # last, on the statements as the build compiles them. FNXF_XIII_2_PREFETCH_AHEAD=0 in the environment leaves them
+          # out (CMake FNXF_XIII_2_PREFETCH_AHEAD OFF compiles them to nothing).
+          'prefetch_ahead.py']
 # fnxf_xiii_2 (2026-11-18): passes that take their paths as arguments instead of --gen (the pch, or the folder).
 # fnxf_xiii_2 (2026-11-18): the image the main module's code was generated from: the disc's default.xex with the title
 # update applied (0xF50000 bytes; the unpatched one, 0xF10000, is refused by ro_constants.py). Without the file the
@@ -146,6 +151,12 @@ def scripts_hash():
     for name in sorted(PASSES + [os.path.basename(__file__)]):
         with open(os.path.join(TOOLS, name.split()[0]), 'rb') as f:
             h.update(name.encode() + b'\0' + f.read())
+    # fnxf_xiii_2 (2026-12-23): the prefetch rules and their switch (a changed rule runs the passes again)
+    rules = os.path.join(os.path.dirname(TOOLS), 'app', 'config', 'prefetch_ahead.txt')
+    if os.path.isfile(rules):
+        with open(rules, 'rb') as f:
+            h.update(f.read())
+    h.update(b'prefetch_ahead_off' if os.environ.get('FNXF_XIII_2_PREFETCH_AHEAD', '1') == '0' else b'')
     return h.hexdigest()
 
 
@@ -179,7 +190,7 @@ def main():
               'build_switch.py does): ro_constants.py, ro_constants_cfg.py, leaf_dead_stores.py and dead_ctx_defs.py '
               'are skipped' % RO_IMAGE, flush=True)
     for p in PASSES:
-        args = POSITIONAL[p](a.gen) if p in POSITIONAL else ['--gen', a.gen]
+        args = POSITIONAL[p](a.gen) if p in POSITIONAL else ['--gen', a.gen] + p.split()[1:]
         if args is None:  # a pass that is not for this tree
             continue
         r = subprocess.run([sys.executable, os.path.join(TOOLS, p.split()[0])] + args)
