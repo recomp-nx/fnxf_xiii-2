@@ -3,6 +3,7 @@
  * @brief   fnxf_xiii_2 (2026-11-07): dynamic resolution of the scene (dynamic_resolution.h).
  */
 #include "fnxf_xiii_2_once.h"  // fnxf_xiii_2 (2026-12-19, from mf2_nx)
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include "renut_engine/gpu/render/dynamic_resolution.h"
 
 #include <algorithm>
@@ -257,12 +258,14 @@ std::atomic<bool> g_drs_dump_due{false};
 bool DrsDumpDue() { return g_drs_dump_due.exchange(false, std::memory_order_relaxed); }
 
 bool DrsSized() {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_drs_sized);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_drs_sized)); });
   return on && DrsOn();
 }
 
 uint32_t DrsTargetMask() {
-  static const uint32_t m = uint32_t(REXCVAR_GET(fnxf_xiii_2_diag_drs_targets));
+  static std::atomic<uint64_t> m_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const uint32_t m = rex::OnceValue<uint32_t>(m_once_, [&] { return uint32_t(REXCVAR_GET(fnxf_xiii_2_diag_drs_targets)); });
   return m;
 }
 

@@ -277,6 +277,18 @@ endif()
 # run-time test. OFF: the statements are nothing. FNXF_XIII_2_PREFETCH_AHEAD_L2: every rule's line into the L2 only.
 option(FNXF_XIII_2_PREFETCH_AHEAD "The prefetch rules in the generated code" ON)
 option(FNXF_XIII_2_PREFETCH_AHEAD_L2 "With FNXF_XIII_2_PREFETCH_AHEAD: every rule's line into the L2 only (a measurement)" OFF)
+# fnxf_xiii_2 (2026-12-28, from FNXF XIII, there 2026-12-23, from FNXF XIII-LR): two run-time switches of the generated code fixed at compile time (each was a load
+# and a test at every site; tools/msr_fences.py, tools/guest_cas.py). Each option brings its run-time form back.
+option(FNXF_XIII_2_GUEST_ATOMIC_LOCK_SWITCH "Diagnostic: the run-time guest lock mode (fnxf_xiii_2_guest_atomic_lock); OFF: mode 0" OFF)
+option(FNXF_XIII_2_ATOMIC_LEGACY_BARRIER_SWITCH "Diagnostic: the run-time dmb after the guest's atomic pairs (g_rex_atomic_legacy_barrier)" OFF)
+foreach(_t fnxf_xiii_2 fnxf_xiii_2_recomp)
+    if(TARGET ${_t} AND FNXF_XIII_2_GUEST_ATOMIC_LOCK_SWITCH)
+        target_compile_definitions(${_t} PRIVATE REX_GUEST_ATOMIC_LOCK_SWITCH=1)
+    endif()
+    if(TARGET ${_t} AND FNXF_XIII_2_ATOMIC_LEGACY_BARRIER_SWITCH)
+        target_compile_definitions(${_t} PRIVATE REX_ATOMIC_LEGACY_BARRIER_SWITCH=1)
+    endif()
+endforeach()
 foreach(_t fnxf_xiii_2 fnxf_xiii_2_recomp)
     if(TARGET ${_t} AND FNXF_XIII_2_PREFETCH_AHEAD)
         target_compile_definitions(${_t} PRIVATE FNXF_XIII_2_PREFETCH_AHEAD=1)

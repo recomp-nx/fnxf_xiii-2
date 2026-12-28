@@ -5,6 +5,7 @@
 // fnxf_xiii_2_diag_script_calls logs the event scripts' method calls (the VM's resolution sub_828261B0), the first
 // three of each class.method.
 #include <rex/cvar.h>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include <rex/hook.h>
 #include <rex/logging.h>
 
@@ -70,7 +71,8 @@ void NoteKey(const uint8_t *base, uint32_t key, uint32_t lr, uint32_t sp) {
 
 namespace fnxf_xiii_2 {
 void NoteTextLookup(const uint8_t *base, uint32_t key, uint32_t lr, uint32_t sp) {
-  static const bool diag = REXCVAR_GET(fnxf_xiii_2_diag_text_keys);
+  static std::atomic<int8_t> diag_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool diag = rex::OnceFlag(diag_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_diag_text_keys)); });
   if (diag)
     NoteKey(base, key, lr, sp);
 }
@@ -79,7 +81,8 @@ void NoteTextLookup(const uint8_t *base, uint32_t key, uint32_t lr, uint32_t sp)
 REX_EXTERN(__imp__sub_828261B0);
 
 extern "C" REX_FUNC(sub_828261B0) {
-  static const bool diag = REXCVAR_GET(fnxf_xiii_2_diag_script_calls);
+  static std::atomic<int8_t> diag_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool diag = rex::OnceFlag(diag_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_diag_script_calls)); });
   const uint32_t out = ctx.r5.u32;
   __imp__sub_828261B0(ctx, base);
   if (!diag || !ctx.r3.u32 || !out)
@@ -122,7 +125,8 @@ REX_EXTERN(__imp__sub_826CAC20);
 
 extern "C" REX_FUNC(sub_826CAC20) {
   const uint32_t menu = ctx.r3.u32, level = ctx.r4.u32;
-  static const bool trim = REXCVAR_GET(fnxf_xiii_2_title_menu_trim);
+  static std::atomic<int8_t> trim_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool trim = rex::OnceFlag(trim_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_title_menu_trim)); });
   if (trim && level == 0) {
     const uint32_t root = Load32(base, menu + 0x44);
     const uint32_t list = GuestPointer(root) ? Load32(base, root + 0x14) : 0;
@@ -156,7 +160,8 @@ REX_EXTERN(__imp__sub_82625AD0);
 extern "C" REX_FUNC(sub_82625AD0) {
   const uint32_t menu = ctx.r3.u32;
   __imp__sub_82625AD0(ctx, base);
-  static const bool trim = REXCVAR_GET(fnxf_xiii_2_settings_menu_trim);
+  static std::atomic<int8_t> trim_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool trim = rex::OnceFlag(trim_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_settings_menu_trim)); });
   if (!trim || !GuestPointer(menu))
     return;
   const uint32_t count = Load32(base, menu + 0x88);

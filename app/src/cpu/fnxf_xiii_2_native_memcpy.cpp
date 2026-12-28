@@ -10,6 +10,8 @@
 // alike, under qemu-aarch64: 20,000 trials, 100.8 MB, 0 to 19,999 bytes a call, source and destination at every byte
 // offset of 256: the same memory (the 1 KB after the destination included), r3 and store cards.
 #include "fnxf_xiii_2_native_memcpy.h"
+#include <atomic>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -34,7 +36,8 @@ REX_EXTERN(__imp__sub_82B62AC0);
 
 extern "C" REX_FUNC(sub_82B62AC0) {
   namespace nm = fnxf_xiii_2::native_memcpy;
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_memcpy);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_memcpy)); });
   nm::Call c;
   if (!on || !nm::Decode(ctx, base, c)) {
     __imp__sub_82B62AC0(ctx, base);

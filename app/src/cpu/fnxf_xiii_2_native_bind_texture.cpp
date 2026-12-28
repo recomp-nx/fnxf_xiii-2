@@ -2,6 +2,8 @@
 // place of sub_8284F548. In the build since 2026-11-18 (it was written first without being linked).
 // Proof: tools/native_bind_texture_test (under qemu-aarch64, whole context and memory compared).
 #include "fnxf_xiii_2_native_bind_texture.h"
+#include <atomic>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -15,7 +17,8 @@ REX_EXTERN(__imp__sub_8284F548);
 REX_EXTERN(__imp__sub_82853030);  // the command ring's make-room function, as the recompiled code calls it
 
 extern "C" REX_FUNC(sub_8284F548) {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_bind_texture);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_bind_texture)); });
   if (!on) {
     __imp__sub_8284F548(ctx, base);
     return;

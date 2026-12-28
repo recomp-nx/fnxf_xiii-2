@@ -1,5 +1,6 @@
 // fnxf_xiii_2 (2026-10-17): see fnxf_xiii_2_renut_tuning.h.
 #include "renut_engine/gpu/render/dynamic_resolution.h"  // fnxf_xiii_2 (2026-11-19): DrsDumpDue
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include "renut_engine/gpu/backend/render_thread.h"
 #include "renut_engine/gpu/backend/video.h"
 #include <rex/frame_latency.h>
@@ -1723,7 +1724,8 @@ void CountSharedConstants(bool reused) {
 
 bool UploadCached() {
 #if REX_PLATFORM_SWITCH
-  static const bool on = EnhancementActive(EnhancementGroup::kCpu, REXCVAR_GET(fnxf_xiii_2_renut_upload_cached));
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(EnhancementActive(EnhancementGroup::kCpu, REXCVAR_GET(fnxf_xiii_2_renut_upload_cached))); });
   return on;
 #else
   return false;

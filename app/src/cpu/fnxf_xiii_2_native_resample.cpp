@@ -13,6 +13,8 @@
 // clears cleared. (The first version read and wrote four outputs at a time: in place it overwrote source samples the
 // game's sixteen-output groups read first, and the game's audio glitched; 1,802 of 3,000 in-place trials differed.)
 #include "fnxf_xiii_2_native_resample.h"
+#include <atomic>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -31,7 +33,8 @@ REX_EXTERN(__imp__sub_82BACAC0);
 
 extern "C" REX_FUNC(sub_82BACAC0) {
   namespace nn = fnxf_xiii_2::native_resample;
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_resample);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_resample)); });
   nn::Call c;
   if (!on || !nn::Decode(ctx, base, c)) {
     __imp__sub_82BACAC0(ctx, base);

@@ -12,6 +12,8 @@
 // (output, states, store cards; NaN inputs aside, which payload comes through). The form used (double, the states held
 // in registers): the output's difference 130.0 dB below the signal (the worst call 112.8 dB), the states' 157.3 dB.
 #include "fnxf_xiii_2_native_filter.h"
+#include <atomic>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -31,7 +33,8 @@ REX_EXTERN(__imp__sub_82BAF138);
 
 extern "C" REX_FUNC(sub_82BAF138) {
   namespace nn = fnxf_xiii_2::native_filter;
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_filter);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_filter)); });
   nn::Call c;
   if (!on || !nn::Decode(ctx, base, c)) {
     __imp__sub_82BAF138(ctx, base);

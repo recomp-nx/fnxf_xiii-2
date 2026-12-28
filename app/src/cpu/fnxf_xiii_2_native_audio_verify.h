@@ -8,6 +8,7 @@
 // other thread writes them during the call).
 #pragma once
 #include <rex/cvar.h>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include <rex/logging.h>
 
 #include <atomic>
@@ -25,7 +26,8 @@ struct Region {
 };
 
 inline bool On() {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_audio_verify);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_audio_verify)); });
   return on;
 }
 inline uint8_t *Host(uint8_t *base, uint32_t ea) {  // as REX_PHYS_HOST_OFFSET: 0 on the Switch

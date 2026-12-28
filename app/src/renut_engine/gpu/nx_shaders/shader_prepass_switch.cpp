@@ -3,6 +3,7 @@
 // its swapchain; the work (shader_prepass.h) on three threads pinned to cores 0-2 with the CPU boosted; uam compiling
 // into the deko3d back end's DKSH cache.
 #include "renut_engine/gpu/nx_shaders/shader_prepass_switch.h"
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include "renut_engine/gpu/nx_shaders/boot_menu_switch.h"
 #include "renut_engine/gpu/nx_shaders/container_cache.h"  // fnxf_xiii_2 (2026-12-02): Close
 #include "renut_engine/gpu/nx_shaders/front_end_store.h"
@@ -479,13 +480,15 @@ void RunSwitchShaderPrepass(const std::string &game_root, const std::vector<std:
   };
   config.translate_scope = [](bool on) { ThreadAllocSetActive(on); };
   config.have_dksh = [](uint64_t key) {
-    static const bool recompile = REXCVAR_GET(fnxf_xiii_2_diag_prepass_recompile);  // fnxf_xiii_2 (2026-11-08)
+    static std::atomic<int8_t> recompile_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+    const bool recompile = rex::OnceFlag(recompile_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_diag_prepass_recompile)); });  // fnxf_xiii_2 (2026-11-08)
     if (recompile)
       return false;
     // fnxf_xiii_2 (2026-12-02): fnxf_xiii_2_diag_prepass_recompile_one_in: a variant the cache has counts as missing
     // when its key is a multiple of it (the cache asked first, as always: its loading is this call's). Its compile's
     // result then finds the key in the cache and is not stored a second time (CacheStore).
-    static const int one_in = REXCVAR_GET(fnxf_xiii_2_diag_prepass_recompile_one_in);
+    static std::atomic<uint64_t> one_in_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+    const int one_in = rex::OnceValue<int>(one_in_once_, [&] { return REXCVAR_GET(fnxf_xiii_2_diag_prepass_recompile_one_in); });
     const bool have = fnxf_xiii_2::renut_gpu::deko3d::CacheHas(key);
     return have && !(one_in > 0 && key % uint64_t(one_in) == 0);
   };
@@ -508,7 +511,8 @@ void RunSwitchShaderPrepass(const std::string &game_root, const std::vector<std:
   config.store_dksh = [](uint64_t key, const std::vector<uint8_t> &dksh) {
     // fnxf_xiii_2 (2026-11-08): the recompile test keeps the cache as it is (the same results, and 600 MB more on the
     // card otherwise).
-    static const bool recompile = REXCVAR_GET(fnxf_xiii_2_diag_prepass_recompile);
+    static std::atomic<int8_t> recompile_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+    const bool recompile = rex::OnceFlag(recompile_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_diag_prepass_recompile)); });
     if (!recompile)
       fnxf_xiii_2::renut_gpu::deko3d::CacheAdd(key, dksh);
   };
@@ -531,7 +535,8 @@ void RunSwitchShaderPrepass(const std::string &game_root, const std::vector<std:
     // good, a slab a compile (2,496 MB of slabs after 2,500 compiles, then the threads waited for memory).
     UamPaths &paths = UamPaths::Get();
     const int known = paths.Find(key);
-    static const bool check = REXCVAR_GET(fnxf_xiii_2_diag_uam_paths_check);
+    static std::atomic<int8_t> check_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+    const bool check = rex::OnceFlag(check_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_diag_uam_paths_check)); });
     uam::Result full;
     {
       ThreadAllocScope scope;  // uam's allocations from this thread's slabs

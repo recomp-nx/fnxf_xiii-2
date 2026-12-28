@@ -5,6 +5,8 @@
 // the post-processing and the UI draw at the output's size (their targets promoted). The scene's resolves are already
 // single-sampled (MSAA's too), so the pass reads them, not the scene's target. Switch only (the GLSL host shaders).
 #include "renut_engine/gpu/render/early_upscale.h"
+#include <atomic>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 
 #include <algorithm>
 #include <memory>
@@ -95,7 +97,8 @@ bool EarlyUpscaleLocked(HostTexture *src, uint32_t src_w, uint32_t src_h, HostTe
     return false;
   State().command_list->setFramebuffer(nullptr);  // as before: no target bound while the source changes layout
   TransitionTextureLocked(src, plume::RenderTextureLayout::SHADER_READ);
-  static const float filter = float(REXCVAR_GET(fnxf_xiii_2_early_upscale_filter));
+  static std::atomic<uint64_t> filter_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const float filter = rex::OnceValue<float>(filter_once_, [&] { return float(REXCVAR_GET(fnxf_xiii_2_early_upscale_filter)); });
   return ScaleLocked(src->slot, src->alloc_width, src->alloc_height, src_w, src_h, dst, dst_w, dst_h, easu, filter,
                      "the scene's resolve upscaled before the post-processing");
 }

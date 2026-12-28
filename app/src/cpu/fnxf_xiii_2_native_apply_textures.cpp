@@ -2,6 +2,8 @@
 // the place of sub_8251B768. In the build since 2026-11-18 (it was written first without being linked).
 // Proof: tools/native_apply_textures_test (under qemu-aarch64, whole context and memory compared).
 #include "fnxf_xiii_2_native_apply_textures.h"
+#include <atomic>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -27,18 +29,22 @@ REX_EXTERN(sub_8284BF60);         // D3DDevice_SetTexture by its hookable name, 
 REX_EXTERN(__imp__sub_82849298);  // the recompiled code holds an inlined copy of this leaf: the same code
 
 extern "C" REX_FUNC(sub_8251B768) {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_apply_textures);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_apply_textures)); });
   if (!on) {
     __imp__sub_8251B768(ctx, base);
     return;
   }
-  static const bool changed = REXCVAR_GET(fnxf_xiii_2_apply_textures_changed);
+  static std::atomic<int8_t> changed_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool changed = rex::OnceFlag(changed_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_apply_textures_changed)); });
   if (!changed) {
     fnxf_xiii_2::native_apply_textures::Apply(ctx, base, sub_8284BF60, __imp__sub_82849298);
     return;
   }
-  static const bool leave_clean = REXCVAR_GET(fnxf_xiii_2_apply_textures_leave_clean);
-  static const bool log = REXCVAR_GET(log_diagnostics);
+  static std::atomic<int8_t> leave_clean_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool leave_clean = rex::OnceFlag(leave_clean_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_apply_textures_leave_clean)); });
+  static std::atomic<int8_t> log_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool log = rex::OnceFlag(log_once_, [&] { return bool(REXCVAR_GET(log_diagnostics)); });
   // The game applies materials on one thread; were it ever two, these counts would be off, nothing else.
   static fnxf_xiii_2::native_apply_textures::Stats stats;
   fnxf_xiii_2::native_apply_textures::ApplyChanged(ctx, base, sub_8284BF60, __imp__sub_82849298, leave_clean, stats);

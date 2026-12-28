@@ -13,6 +13,8 @@
 // infinities, NaNs, any bit pattern: the same bits everywhere (output, descriptor, gains, store cards) but for 2,994
 // words where both are NaN with another payload (the operand order GCC gave the console build's multiplies).
 #include "fnxf_xiii_2_native_pan.h"
+#include <atomic>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -31,7 +33,8 @@ REX_EXTERN(__imp__sub_82B99580);
 
 extern "C" REX_FUNC(sub_82B99580) {
   namespace np = fnxf_xiii_2::native_pan;
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_pan);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_pan)); });
   np::Call c;
   if (!on || !np::Decode(ctx, base, c)) {
     __imp__sub_82B99580(ctx, base);

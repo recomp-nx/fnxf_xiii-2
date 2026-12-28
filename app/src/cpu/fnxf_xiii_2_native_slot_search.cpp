@@ -5,6 +5,7 @@
 // for two loads a slot. Here the loop reads [slot + 256] itself while the slot's function 29 is sub_82701FF8 (the
 // only target the census saw); any other function there and the game's own loop runs instead. Same result.
 #include <rex/cvar.h>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include <rex/hook.h>
 
 #include <atomic>
@@ -26,7 +27,8 @@ inline uint32_t Load(const uint8_t *base, uint32_t address) {
 }  // namespace
 
 extern "C" REX_FUNC(sub_826AE278) {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_slot_search);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_slot_search)); });
   if (!on || g_fnxf_xiii_2_slot_search_ab_off.load(std::memory_order_relaxed)) {
     __imp__sub_826AE278(ctx, base);
     return;

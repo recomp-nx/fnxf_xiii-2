@@ -16,13 +16,14 @@
 // to guest memory): 20,000 trials, 4.6 M samples: the output's difference 104.9 dB below the signal (the worst call
 // 84.7 dB), the state's 157.1 dB; the ring indices and the cards the same.
 #include "fnxf_xiii_2_native_reverb.h"
+#include <atomic>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/system/xmemory.h>
 
-#include <atomic>
 
 REXCVAR_DEFINE_BOOL(fnxf_xiii_2_native_reverb, true, "fnxf_xiii_2",
                     "The game's reverb sub_82BB4008 as a native loop: its state held in registers for the whole call, "
@@ -44,8 +45,10 @@ std::atomic<bool> g_said{false};
 }  // namespace
 
 extern "C" REX_FUNC(sub_82BB4008) {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_reverb);
-  static const bool diag = REXCVAR_GET(fnxf_xiii_2_diag_native_reverb);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_reverb)); });
+  static std::atomic<int8_t> diag_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool diag = rex::OnceFlag(diag_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_diag_native_reverb)); });
   nr::Call c;
   if (!on || !nr::Decode(ctx, base, c)) {
     if (on && diag) g_left.fetch_add(1, std::memory_order_relaxed);

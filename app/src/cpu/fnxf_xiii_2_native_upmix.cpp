@@ -12,6 +12,8 @@
 // it), ordinary values, denormals, infinities, NaNs, any bit pattern: the same bits (output, descriptor, gains, store
 // cards, its memset's among them) but for 12,488 words where both are NaN with another payload.
 #include "fnxf_xiii_2_native_upmix.h"
+#include <atomic>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -30,7 +32,8 @@ REX_EXTERN(__imp__sub_82B99990);
 
 extern "C" REX_FUNC(sub_82B99990) {
   namespace nn = fnxf_xiii_2::native_upmix;
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_upmix);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_upmix)); });
   nn::Call c;
   if (!on || !nn::Decode(ctx, base, c)) {
     __imp__sub_82B99990(ctx, base);
