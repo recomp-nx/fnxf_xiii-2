@@ -81,7 +81,7 @@ REXCVAR_DEFINE_BOOL(ignore_thread_affinities, true, "Kernel",
 // 82BB9BF0 (FF XIII 829E0338: one thread, priority 16, its context at 4000xxxx), the named task threads 82886E58
 // (82795650: CDevCommon Task1-3, CDevSd StreamHandler / MSECHandler, Movie.Player.CommandHandler) and the four
 // vfx-qix-effect threads 82BE4790 (82793F78, priority 1).
-REXCVAR_DEFINE_STRING(switch_guest_thread_cores, "82BB9BF0:4,82886E58:6,82BE4790:7", "Kernel",
+REXCVAR_DEFINE_STRING(switch_guest_thread_cores, "82BB9BF0:3:30,82886E58:7,82BE4790:7", "Kernel",
                       "Switch: cores of guest threads by entry point, \"ENTRY:MASK,...\" in hex (see the log's [threads] "
                       "lines); empty: as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -97,7 +97,8 @@ REXCVAR_DEFINE_BOOL(switch_flush_mode_fixed, true, "Kernel",
 namespace rex::ppc {
 bool g_flush_mode_fixed = false;
 }  // namespace rex::ppc
-REXCVAR_DEFINE_INT32(switch_audio_thread_cores, 6, "Kernel",
+REXCVAR_DECLARE(bool, fnxf_xiii_2_split);  // sdk/src/core/memory_switch.cpp
+REXCVAR_DEFINE_INT32(switch_audio_thread_cores, 2, "Kernel",
                      "Switch: core mask of the XMA Decoder and Audio Worker threads (bit n = core n; 7 = all three, "
                      "as before; 0 = leave as created)")
     .range(0, 7)
@@ -1732,10 +1733,13 @@ extern "C" uint32_t RexSetGuestThreadCoreLayout(int main_core, uint32_t others_m
   uint32_t moved = 0;
   // fnxf_xiii_2 (2026-10-24): the thread pinned alone is the caller (the one that calls Swap, which the CPU profiler's
   // "main" is), not the module's main thread: in the game the two may differ (RexGuestLayoutCallerIsMain says).
+  // fnxf_xiii_2 (2026-12-27, fnxf_xiii_2_split): with the drawing on a thread of its own the caller is that thread: the module's main
+  // thread is the one to have the core then.
   XThread* const caller = XThread::GetCurrentThread();
+  const bool split = REXCVAR_GET(fnxf_xiii_2_split);
   for (auto& thread : kernel->object_table()->GetObjectsByType<XThread>()) {
     if (!thread || !thread->is_guest_thread() || !thread->thread()) continue;
-    if (thread.get() == caller) {
+    if (split ? thread->main_thread() : thread.get() == caller) {
       g_layout_caller_is_main.store(thread->main_thread(), std::memory_order_relaxed);
       thread->thread()->set_affinity_mask(uint64_t(1) << main_core);
     } else if (const uint32_t own = rex::system::GuestThreadCoresFor(thread->creation_params()->start_address)) {

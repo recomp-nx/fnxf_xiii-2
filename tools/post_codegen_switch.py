@@ -47,7 +47,8 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 # first run's name here.
 INLINE_RESTORE = 'inline_leaves.py --restore'
 DRAW_SKIP_RESTORE = 'draw_skip.py --restore'  # fnxf_xiii_2 (2026-11-19): its lines out before the passes that read the code
-PASSES = [DRAW_SKIP_RESTORE, INLINE_RESTORE,
+PASSES = ['split_stores.py --restore',  # fnxf_xiii_2 (2026-12-31): its forms out first, as the late passes' below
+          DRAW_SKIP_RESTORE, INLINE_RESTORE,
           # fnxf_xiii_2 (2026-12-28, from FNXF XIII): the late passes' forms out first: the others see the generator's statements
           'interlocked.py --restore', 'byte_loops.py --restore', 'vec_unaligned_loads.py --restore',
           'dead_lr_stores.py --restore',  # fnxf_xiii_2 (2026-12-19, from mf2_nx): the other passes see the generator's return-address stores
@@ -56,6 +57,7 @@ PASSES = [DRAW_SKIP_RESTORE, INLINE_RESTORE,
           'ro_constants.py',  # fnxf_xiii_2 (2026-11-18, C-1): loads from the image's read-only data folded (main module only)
           'float_loads.py', 'vsel_neon.py', 'vec_neon_forms.py',
           'spin_yields.py',  # fnxf_xiii_2 (2026-11-10): app/spin_yields.txt (before the loop passes, which it reads)
+          'spin_waits.py',  # fnxf_xiii_2 (2026-12-31, from fnxf_xiii_lr): app/spin_waits.txt (the vfx-qix-effect workers' waits)
           # fnxf_xiii_2 (2026-11-18): the
           # CPU rounds of sa2/sasrt/marathon, each idempotent.
           'guest_cas.py', 'msr_fences.py',
@@ -78,6 +80,7 @@ PASSES = [DRAW_SKIP_RESTORE, INLINE_RESTORE,
           # environment leave them out.
           'vec_unaligned_loads.py', 'byte_loops.py', 'interlocked.py',
           'rw_log_pch.py',  # fnxf_xiii_2 (2026-11-18): the read / write logging block in the pch (nothing without REX_RW_LOG)
+          'split_stores.py',  # fnxf_xiii_2 (2026-12-31, from fnxf_xiii_lr): the state's record and the split (rex/ppc/split.h)
           'draw_skip.py',  # fnxf_xiii_2 (2026-11-19): the draw loop's skip check (main module only)
           # fnxf_xiii_2 (2026-12-23, from FNXF XIII-LR): the prefetch rules of app/config/prefetch_ahead.txt at their guest loads;
           # last, on the statements as the build compiles them. FNXF_XIII_2_PREFETCH_AHEAD=0 in the environment leaves them

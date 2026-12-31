@@ -38,7 +38,7 @@ SOURCES = [os.path.join(APP, 'src'), os.path.join(SDK, 'src'), os.path.join(SDK,
            os.path.join(APP, 'fnxf_xiii_2_manifest.toml'), os.path.join(APP, 'overrides.toml'),
            os.path.join(APP, 'overrides_z0070.toml'), os.path.join(APP, 'overrides_z0130.toml'),
            os.path.join(APP, 'overrides_z0160.toml'), os.path.join(APP, 'overrides_z0161.toml'),
-           os.path.join(APP, 'spin_yields.txt')]
+           os.path.join(APP, 'spin_yields.txt'), os.path.join(APP, 'spin_waits.txt')]
 
 
 # In C/C++ files only the code counts (from peggle2-nx, 2026-10-15; futari-nx found it first). Comments name addresses

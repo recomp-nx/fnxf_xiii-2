@@ -712,12 +712,12 @@ REX_EXPORT(__imp__RtlInitializeCriticalSectionAndSpinCount,
            rex::kernel::xboxkrnl::RtlInitializeCriticalSectionAndSpinCount_entry)
 // Raw (sa2-nx, second CPU round): they need the guest context for the owner id (kernel_critsec_pcr_owner).
 REX_HOOK_RAW(__imp__RtlEnterCriticalSection) {
-  rex::kernel::xboxkrnl::RtlEnterCriticalSection_raw(ctx, base);
+  rex::kernel::xboxkrnl::RtlEnterCriticalSection_raw(ctx, REX_REAL_BASE(base));  // rex/ppc/split.h
 }
 static rex::ppc::detail::PPCFuncRegistrar _ppc_reg___imp__RtlEnterCriticalSection(
     "__imp__RtlEnterCriticalSection", &__imp__RtlEnterCriticalSection);
 REX_HOOK_RAW(__imp__RtlTryEnterCriticalSection) {
-  rex::kernel::xboxkrnl::RtlTryEnterCriticalSection_raw(ctx, base);
+  rex::kernel::xboxkrnl::RtlTryEnterCriticalSection_raw(ctx, REX_REAL_BASE(base));  // rex/ppc/split.h
 }
 static rex::ppc::detail::PPCFuncRegistrar _ppc_reg___imp__RtlTryEnterCriticalSection(
     "__imp__RtlTryEnterCriticalSection", &__imp__RtlTryEnterCriticalSection);
