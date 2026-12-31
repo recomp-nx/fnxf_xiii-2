@@ -49,8 +49,22 @@ if(FNXF_XIII_2_LTO)
     # with each function too): no fused multiply-add (the guest's float results), no outline atomics.
     add_link_options(-flto=auto ${FNXF_XIII_2_OPT_FLAG} -fipa-pta -ffp-contract=off -fno-strict-aliasing
                      -mno-outline-atomics)
+    # fnxf_xiii_2 (2026-12-30, from mf2_nx): GCC 15's incremental LTO (devkitA64 is GCC 16.1). The link's
+    # code generation (LTRANS) results are cached per partition in <build folder>/lto-cache, a folder that must exist
+    # (made here, at configure time); a partition the next link produces again is taken from the cache instead of
+    # being compiled. The whole-program analysis (WPA, one thread, with -fipa-pta) still runs at every link.
+    # -flto-partition=cache: GCC's partitioning made for the cache (related symbols kept together, so a small change
+    # touches few partitions); the default is "balanced". -flto-incremental-cache-size: entries (one a partition)
+    # after which the oldest are pruned, a soft limit: 512 is about four links' partitions (128 each by default).
+    # Several links may share the cache (GCC locks it). FNXF_XIII_2_LTO_INCREMENTAL=OFF: the links as before.
+    option(FNXF_XIII_2_LTO_INCREMENTAL "With FNXF_XIII_2_LTO: cache the link's code generation per partition (GCC -flto-incremental)" ON)
+    if(FNXF_XIII_2_LTO_INCREMENTAL)
+        set(FNXF_XIII_2_LTO_CACHE "${CMAKE_BINARY_DIR}/lto-cache")
+        file(MAKE_DIRECTORY "${FNXF_XIII_2_LTO_CACHE}")
+        add_link_options("-flto-incremental=${FNXF_XIII_2_LTO_CACHE}" -flto-incremental-cache-size=512 -flto-partition=cache)
+    endif()
 endif()
-message(STATUS "fnxf_xiii_2: optimisation ${FNXF_XIII_2_OPT_FLAG}, link-time optimisation ${FNXF_XIII_2_LTO}")
+message(STATUS "fnxf_xiii_2: optimisation ${FNXF_XIII_2_OPT_FLAG}, link-time optimisation ${FNXF_XIII_2_LTO} (incremental: ${FNXF_XIII_2_LTO_INCREMENTAL})")
 
 # fnxf_xiii_2 (2026-10-21): profile-guided optimisation (src/pgo_switch.h). FNXF_XIII_2_PGO=generate: every target (set before the SDK is added, so its targets too) compiled
 # and linked with -fprofile-generate (the counts go to /switch/fnxf_xiii-2/pgo on the SD card); FNXF_XIII_2_PGO=use: with
@@ -96,6 +110,12 @@ endif()
 # tools/post_codegen_switch.py). app/dead_defs_off.txt: every register written as before. app/dead_defs_poison.txt: a
 # TEST build: each register the passes call dead gets 0xDEADBEEF... (a signalling NaN for floats), so a reader the
 # analysis missed breaks the game visibly.
+# fnxf_xiii_2 (2026-12-31, from fnxf_xiii_lr): the split (NOTES.md): the drawing half of a frame on a thread of its own with its own copy of the
+# game's memory (sdk rex/ppc/split.h, tools/split_stores.py, src/cpu/fnxf_xiii_2_split.cpp). OFF: not compiled in.
+option(FNXF_XIII_2_SPLIT "The drawing half of a frame on a thread of its own" ON)
+if(FNXF_XIII_2_SPLIT AND REXGLUE_PLATFORM_SWITCH)
+    add_compile_definitions(REX_SPLIT=1)
+endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/dead_defs_off.txt")
     add_compile_definitions(REX_DEAD_DEFS_KEEP=1 REX_LEAF_DEAD_KEEP=1)
 elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/dead_defs_poison.txt")
@@ -163,6 +183,11 @@ set(FNXF_XIII_2_SOURCES
     src/fnxf_xiii_2_frame_pacing.cpp  # fnxf_xiii_2 (2026-11-10): its loading rule around the frame limiter, ported
     src/cpu/fnxf_xiii_2_native_zlib.cpp
     src/cpu/fnxf_xiii_2_native_crt.cpp
+    src/cpu/fnxf_xiii_2_split.cpp  # fnxf_xiii_2 (2026-12-31): the state's record, fnxf_xiii_2_split
+    src/cpu/fnxf_xiii_2_native_device.cpp  # fnxf_xiii_2 (2026-12-31): Direct3D's state setters as native code
+    src/cpu/fnxf_xiii_2_native_draw_state.cpp  # fnxf_xiii_2 (2026-12-31): the draws' state calls as native code
+    src/cpu/fnxf_xiii_2_native_bones.cpp  # fnxf_xiii_2 (2026-12-31): a bone's transform, sub_828AA158 and its callees (_claude/bones)
+    src/cpu/fnxf_xiii_2_native_anim.cpp  # fnxf_xiii_2 (2026-12-31): two functions of the animation
     src/cpu/fnxf_xiii_2_native_vmath.cpp  # fnxf_xiii_2 (2026-11-10): ported to FF XIII-2 (sub_8228EFC0 / sub_8228F1F0)
     # src/cpu/fnxf_xiii_2_native_audio.cpp  [fnxf_xiii_2 (2026-11-09): FF XIII hooks, out until ported]
     src/cpu/fnxf_xiii_2_sync_diag.cpp  # fnxf_xiii_2 (2026-10-25): fnxf_xiii_2_diag_sync_waits  # fnxf_xiii_2 (2026-11-10): ported to FF XIII-2
@@ -198,10 +223,6 @@ set(FNXF_XIII_2_SOURCES
     # src/cpu/fnxf_xiii_2_rw_log.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_diag_rw_log (with app/rw_log_on.txt). TEMPORARY
     # src/cpu/fnxf_xiii_2_rw_jobs.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_diag_rw_jobs (with app/rw_log_on.txt). TEMPORARY
     src/cpu/fnxf_xiii_2_worker_spin.cpp  # fnxf_xiii_2 (2026-11-18): fnxf_xiii_2_native_worker_loop, fnxf_xiii_2_worker_spin_us
-    src/cpu/fnxf_xiii_2_native_settexture.cpp  # fnxf_xiii_2 (2026-11-18): D3DDevice_SetTexture sub_8284BF60
-    src/cpu/fnxf_xiii_2_native_sampler_apply.cpp  # fnxf_xiii_2 (2026-11-18): the sampler-state apply sub_825189D0
-    src/cpu/fnxf_xiii_2_native_bind_texture.cpp  # fnxf_xiii_2 (2026-11-18): the texture + sampler bind sub_8284F548
-    src/cpu/fnxf_xiii_2_native_apply_textures.cpp  # fnxf_xiii_2 (2026-11-18): "set all 16 texture stages" sub_8251B768
     src/cpu/fnxf_xiii_2_half_rate.cpp  # fnxf_xiii_2 (2026-11-19): fnxf_xiii_2_half_rate_objects (a compromise, off by default)
     src/cpu/fnxf_xiii_2_small_alloc.cpp  # fnxf_xiii_2 (2026-11-19): fnxf_xiii_2_small_alloc_mb (per-thread small-block allocator, default 0)
     src/cpu/fnxf_xiii_2_core0.cpp  # fnxf_xiii_2 (2026-11-19): fnxf_xiii_2_main_thread_above, fnxf_xiii_2_workers_on_core0
@@ -312,7 +333,7 @@ endforeach()
 
 # fnxf_xiii_2 (2026-10-27): the NRO's icon, app/icon/icon.jpg (256x256 JPEG) when there is one (libnx's default
 # otherwise). It is Square Enix's artwork: never part of the published kit (tools/make_kit.py leaves it out). The
-# folder is a configure dependency, so an icon put there later is picked up (a changed one relinks: LINK_DEPENDS).
+# folder is a configure dependency, so an icon put there later is picked up (a changed one packs the NRO again).
 # fnxf_xiii_2 (2026-11-08): app/icon/icon.png, when there is one, comes first: at build time scaled to 256x256 and saved as
 # a JPEG of at most 100 kB (102,400 bytes) (tools/make_icon.py: the highest quality that fits; the Python standard library only)
 # into the build folder; a changed PNG makes it again.
@@ -329,9 +350,7 @@ if(EXISTS "${FNXF_XIII_2_ICON_PNG}")
         DEPENDS "${FNXF_XIII_2_ICON_PNG}" "${FNXF_XIII_2_ICON_SCRIPT}"
         COMMENT "Making the NRO's icon from app/icon/icon.png"
         VERBATIM)
-    add_custom_target(fnxf_xiii_2_icon DEPENDS "${FNXF_XIII_2_ICON}")
-    add_dependencies(fnxf_xiii_2 fnxf_xiii_2_icon)
-    set(FNXF_XIII_2_ICON_ARG ICON "${FNXF_XIII_2_ICON}")
+    set(FNXF_XIII_2_ICON_ARG ICON "${FNXF_XIII_2_ICON}")  # fnxf_xiii_2 (2026-12-30): a dependency of the NRO's step, not of the link
 elseif(EXISTS "${FNXF_XIII_2_ICON}")
     set(FNXF_XIII_2_ICON_ARG ICON "${FNXF_XIII_2_ICON}")
 endif()
@@ -340,8 +359,8 @@ if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/icon")
 endif()
 # fnxf_xiii_2 (2026-11-06): the port's own files in the NRO's romfs (src/fnxf_xiii_2_romfs.h): the repository's tex folder
 # as romfs:/tex, and Renut's own shaders' DKSH (made with uam at build time: gpu.cmake renut_host_shader) as
-# romfs:/shaders. Copied into a staging folder before each packaging; a changed or new file in tex relinks
-# (LINK_DEPENDS, the folder a configure dependency), a changed shader is compiled again (a dependency of the target).
+# romfs:/shaders. Copied into a staging folder before each packaging; a changed or new file in tex, or a
+# changed shader, packs the NRO again (the folder is a configure dependency).
 # Not game data: that never goes in the NRO (the game's shaders are translated and compiled on the console).
 set(FNXF_XIII_2_TEX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tex")
 set(FNXF_XIII_2_ROMFS_DIR "${CMAKE_CURRENT_BINARY_DIR}/romfs")
@@ -353,7 +372,6 @@ if(IS_DIRECTORY "${FNXF_XIII_2_TEX_DIR}" OR FNXF_XIII_2_ROMFS_SHADER_FILES)
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${FNXF_XIII_2_ROMFS_DIR}")
     if(IS_DIRECTORY "${FNXF_XIII_2_TEX_DIR}")
         file(GLOB FNXF_XIII_2_TEX_FILES CONFIGURE_DEPENDS "${FNXF_XIII_2_TEX_DIR}/*")
-        set_property(TARGET fnxf_xiii_2 APPEND PROPERTY LINK_DEPENDS ${FNXF_XIII_2_TEX_FILES})
         list(APPEND FNXF_XIII_2_ROMFS_STAGE
             COMMAND "${CMAKE_COMMAND}" -E copy_directory "${FNXF_XIII_2_TEX_DIR}" "${FNXF_XIII_2_ROMFS_DIR}/tex")
     endif()
@@ -364,10 +382,15 @@ if(IS_DIRECTORY "${FNXF_XIII_2_TEX_DIR}" OR FNXF_XIII_2_ROMFS_SHADER_FILES)
     else()
         message(STATUS "fnxf_xiii_2: no FNXF_XIII_2_UAM (the PC uam, build_switch.py): Renut's shaders are compiled on the console")
     endif()
-    add_custom_command(TARGET fnxf_xiii_2 POST_BUILD ${FNXF_XIII_2_ROMFS_STAGE}
+    # fnxf_xiii_2 (2026-12-30, from mf2_nx): staged in a step of its own (a stamp file), before the NRO's step and not after
+    # the link: a changed shader or tex file packs the NRO again with no link.
+    set(FNXF_XIII_2_ROMFS_STAMP "${CMAKE_CURRENT_BINARY_DIR}/romfs.stamp")
+    add_custom_command(OUTPUT "${FNXF_XIII_2_ROMFS_STAMP}" ${FNXF_XIII_2_ROMFS_STAGE}
+        COMMAND "${CMAKE_COMMAND}" -E touch "${FNXF_XIII_2_ROMFS_STAMP}"
+        DEPENDS ${FNXF_XIII_2_TEX_FILES} ${FNXF_XIII_2_ROMFS_SHADER_FILES}
         COMMENT "Staging the NRO's romfs (tex, shaders)"
         VERBATIM)
-    set(FNXF_XIII_2_ROMFS_ARG ROMFS "${FNXF_XIII_2_ROMFS_DIR}")
+    set(FNXF_XIII_2_ROMFS_ARG ROMFS "${FNXF_XIII_2_ROMFS_DIR}" ROMFS_DEPENDS "${FNXF_XIII_2_ROMFS_STAMP}")
 endif()
 rexglue_switch_add_nro(fnxf_xiii_2
     NAME "FNXF XIII-2"

@@ -274,27 +274,16 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
   // fnxf_xiii_2 (2026-11-07, dynamic resolution): the scene's targets (multisampled, and the rest but the shadow maps, the
   // post-processing buffers and the output's 1280x720 ones) are drawn at the frame's dynamic resolution
   // (dynamic_resolution.h).
-  RenderScale scene = resolution;
-  scene.drs = DrsOn();
+  // fnxf_xiii_2 (2026-12-31): or made at the drawn size (fnxf_xiii_2_drs_sized_targets, dynamic_resolution.h).
+  RenderScale scene = DrsTargetScale(resolution);
   const u32 width = d3d::SurfaceWidth(desc.Size);
   const u32 height = d3d::SurfaceHeight(desc.Size);
-  // fnxf_xiii_2 (2026-11-19, a diagnostic with fnxf_xiii_2_drs_sized: fnxf_xiii_2_diag_drs_targets): which kinds of target
-  // are drawn at the dynamic resolution (bit 0 multisampled colour, 4 multisampled depth, 1 single-sampled of the screen's size, 2 the 640x1440 /
-  // 1280x1440 tiles, 3 the rest); the others at the console's (safe with the textures at the drawn size).
-  if (scene.drs && DrsSized()) {
-    const bool ms = ((u32(desc.SurfaceInfo) >> 16) & 3) != 0;
-    const bool tall = height == kGuestScreenHeight * 2;
-    const bool full = width == GuestScreenWidth() && height == kGuestScreenHeight;
-    const uint32_t kind = ms ? (d3d::IsDepthFormat(desc.Format) ? 16u : 1u) : full ? 2u : tall ? 4u : 8u;
-    if (!(DrsTargetMask() & kind))
-      scene.drs = false;
-  }
   if ((u32(desc.SurfaceInfo) >> 16) & 3)
     return scene;  // multisampled: the scene's
   // fnxf_xiii_2 (2026-11-07, dynamic resolution): a 1280x720 scene's 1280x720 targets drawn after its picture's copy (the
   // copy's, the HUD's: promoted, as for a 1920x1080 output below) are the output's at a 1280x720 output too: not
   // dynamic (the copy scales the drawn part up to them).
-  if (scene.drs && !g_latched.output_1080p && width == 1280 && height == 720 && fnxf_xiii_2::RenderHeight() == 720 &&
+  if (DrsOn() && !g_latched.output_1080p && width == 1280 && height == 720 && fnxf_xiii_2::RenderHeight() == 720 &&
       g_output_phase && g_promoted.count(OutputTargetKey(desc)))
     return {};
   // fnxf_xiii_2 (2026-11-08): a 1600x900 / 1024x576 / 1920x1080 scene's targets of its size promoted in the output phase

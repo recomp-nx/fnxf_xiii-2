@@ -110,40 +110,28 @@ struct PipelineInputs {
   const HostVertexLayout *layout = nullptr;  // the declaration's (key.layout_hash)
 };
 
-// Built pipeline for the key, compiling it on first use unless the pipeline
-// list (below) built it ahead. nullptr on failure (logged once per key).
+// Built pipeline for the key, compiling it on first use. nullptr on failure (logged once per key).
 plume::RenderPipeline *GetPipelineLocked(const PipelineKey &key, const PipelineInputs &inputs);
 // fnxf_xiii_2 (2026-10-20, from sa2-nx, fnxf_xiii_2_renut_chain_reuse): GetPipelineLocked's calls so far, and the prebuild epoch.
 uint64_t PipelineLookupsLocked();
 uint64_t PrebuildEpochLocked();
+// fnxf_xiii_2 (2026-12-31): the frame a pipeline is marked with where it is bound (usedFrame).
+uint32_t PipelineFrameLocked();
 
-// fnxf_xiii_2 (2026-10-20): the pipeline list's last records synced to the card once they are a second old (the render
-// thread, once a frame: a game closed with HOME keeps them).
-void SyncPipelineListLocked();
 // fnxf_xiii_2 (2026-11-05): the render thread's pipeline time this frame, as a [pipes] line (fnxf_xiii_2_diag_vsync_timing).
 void PipelineFrameReportLocked(uint64_t frame);
 
-// The pipeline list: every pipeline a draw needed is written to a file
-// (renut_pipeline_list), and at the next start worker threads build the ones
-// listed there before the game draws with them, so a scene the game has
-// shown before costs no compile on the render thread. A listed pipeline is
-// built once the game has made its shaders (PipelineShaderLoaded), so only
-// what the levels played this session use is built. Start once the draw
-// layout and host shaders exist; Stop at shutdown.
-void StartPipelinePrebuild();
+// The workers that build the specialised pipelines end (at shutdown).
 void StopPipelinePrebuild();
 
 // The game made a shader object of this cache entry (any thread, any time).
 void PipelineShaderLoaded(const ShaderCacheEntry *entry);
 
-// For the memory report: pipelines the draws use, pipelines built ahead from
-// the list that no draw has asked for yet (all of them stay built), and listed
-// pipelines whose shaders the game has not made.
+// For the memory report: the pipelines there are, those thrown out so far, specialised ones being built.
 struct PipelineCounts {
   size_t built = 0;
-  size_t prebuilt_unused = 0;
-  size_t waiting = 0;
-  size_t listed = 0;
+  size_t evicted = 0;
+  size_t jobs = 0;
 };
 PipelineCounts PipelineCountsLocked();
 

@@ -12,7 +12,6 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
-#include <zstd.h>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -41,12 +40,6 @@ REXCVAR_DEFINE_BOOL(fnxf_xiii_2_deko3d_variant_log, false, "Game/Renut",
                     "Write deko3d_variants.txt next to the executable: each graphics pipeline's vertex and pixel shader "
                     "and specialization constants (tools/deko3d_variant_cache.py builds the deko3d DKSH cache from it)");
 #include <xxhash.h>
-#include <cstdio>  // fnxf_xiii_2 (2026-10-20): the pipeline list file
-#if defined(_WIN32)
-#include <io.h>  // _commit
-#else
-#include <unistd.h>  // fsync
-#endif
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -69,13 +62,6 @@ REXCVAR_DEFINE_BOOL(fnxf_xiii_2_deko3d_variant_log, false, "Game/Renut",
 #include "renut_engine/gpu/render/shader_library.h"
 #include "renut_engine/gpu/fnxf_xiii_2_renut_tuning.h"
 
-// fnxf_xiii_2 (2026-11-15, the user: merge the lists of other players' runs): text, one pipeline a line (ListLine). A list in
-// the binary form of before (the same name with .bin) is converted at the first start and kept as .bin.converted.
-REXCVAR_DEFINE_STRING(renut_pipeline_list, "pipeline_list.txt", "Nuts&Bolts/Graphics",
-                      "The pipelines the renderer has built, which it builds ahead of use at the "
-                      "next start (delete it to start over). Text: a header line, then one pipeline a line in hex; "
-                      "lists of other runs can be joined (duplicates are ignored)");
-
 namespace renut::gpu {
 
 namespace {
@@ -95,7 +81,7 @@ plume::RenderPipeline *g_last_pipeline = nullptr;
 // fnxf_xiii_2 (2026-10-19, CPU proposal 6, fnxf_xiii_2_renut_pipeline_memo): what GetPipelineLocked returned for a key, in a
 // 64-entry direct-mapped table before the XXH3 hash and the map: the built pipeline; for a specialised key still being
 // built, the generic one it draws with until the prebuild epoch moves (kind 1); for one that failed, its generic one
-// (kind 2; failures stay failed). Pipelines are never destroyed, so an entry cannot dangle.
+// (kind 2; failures stay failed). Emptied when pipelines are thrown out (EvictLocked).
 struct PipelineMemo {
   PipelineKey key{};
   plume::RenderPipeline *pipeline = nullptr;
@@ -500,192 +486,7 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   return nullptr;
 }
 
-// ---------------------------------------------------------------------------
-// The pipeline list file
-// ---------------------------------------------------------------------------
-//
-// A header, then records: u32 byte size of the rest of the record, the key
-// with the two shader pointers replaced by the shaders' cache hashes, the
-// layout's streams (u8 used, u32 host stride, 16 of them), u32 input element
-// count, and each element (u8 name length, the name, u32 semantic index,
-// location, format, slot, offset). A build whose PipelineKey or layout differs
-// bumps kListVersion; a file of another version is started over.
-
-constexpr char kListMagic[4] = {'R', 'N', 'P', 'L'};
-// fnxf_xiii_2: 2, the key's bool words (fnxf_xiii_2_gpu_bool_spec); 3, output_trim; 4, alpha_func (a version 3 list is kept,
-// LoadList).
-constexpr u32 kListVersion = 4;
-constexpr u32 kListV3KeySize = 184;  // the key up to output_trim
-
-struct ListHeader {
-  char magic[4];
-  u32 version;
-  u32 key_size;
-  u32 streams;
-};
-
-// @T@ (2026-11-15): the text form. The first line "# renut pipeline list: version V key K streams S zstd", then each
-// record (EncodeRecord's bytes, without the size before them) zstd-compressed (level 19, its size in the frame) and
-// base64-encoded, on a line of its own: 1,028-byte records (63 % zeros) become ~400 characters (hex: 2,057). Lines
-// starting with '#' after the first are skipped (the headers of joined lists), and so are lines that do not decode (a
-// line cut short when the game was closed). Joining the files of several runs, or sort -u (the header sorts first),
-// merges them. A list of the night's first text form (hex lines: the header without "zstd") is read and written again
-// in this one.
-std::string ListHeaderLine() {
-  return fmt::format("# renut pipeline list: version {} key {} streams {} zstd\n", kListVersion, sizeof(PipelineKey),
-                     kMaxVertexStreams);
-}
-// 'zstd': the lines are base64 of zstd (else hex).
-bool ListHeaderOk(const std::string &line, bool &zstd) {
-  const size_t at = line.find("version ");
-  unsigned version = 0, key = 0, streams = 0;
-  zstd = line.find(" zstd") != std::string::npos;
-  return at != std::string::npos &&
-         std::sscanf(line.c_str() + at, "version %u key %u streams %u", &version, &key, &streams) == 3 &&
-         version == kListVersion && key == sizeof(PipelineKey) && streams == kMaxVertexStreams;
-}
-constexpr char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-std::string ListLine(const std::vector<char> &record) {
-  std::vector<char> z(ZSTD_compressBound(record.size()));
-  size_t n = ZSTD_compress(z.data(), z.size(), record.data(), record.size(), 19);
-  if (ZSTD_isError(n))
-    return {};
-  std::string line;
-  line.reserve((n + 2) / 3 * 4 + 1);
-  for (size_t i = 0; i < n; i += 3) {
-    const unsigned b0 = static_cast<unsigned char>(z[i]);
-    const unsigned b1 = i + 1 < n ? static_cast<unsigned char>(z[i + 1]) : 0u;
-    const unsigned b2 = i + 2 < n ? static_cast<unsigned char>(z[i + 2]) : 0u;
-    const unsigned v = b0 << 16 | b1 << 8 | b2;
-    line += kBase64[v >> 18];
-    line += kBase64[(v >> 12) & 63];
-    line += i + 1 < n ? kBase64[(v >> 6) & 63] : '=';
-    line += i + 2 < n ? kBase64[v & 63] : '=';
-  }
-  line += '\n';
-  return line;
-}
-bool ListLineBytes(const std::string &line, std::vector<char> &out, bool zstd) {
-  if (!zstd) {  // the hex lines of the first text form
-    if (line.size() % 2)
-      return false;
-    out.resize(line.size() / 2);
-    auto nibble = [](char c) -> int {
-      return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-    };
-    for (size_t i = 0; i < out.size(); ++i) {
-      const int hi = nibble(line[2 * i]), lo = nibble(line[2 * i + 1]);
-      if (hi < 0 || lo < 0)
-        return false;
-      out[i] = char(hi << 4 | lo);
-    }
-    return true;
-  }
-  if (line.empty() || line.size() % 4)
-    return false;
-  auto value = [](char c) -> int {
-    return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
-           : c == '+' ? 62 : c == '/' ? 63 : -1;
-  };
-  std::vector<char> z;
-  z.reserve(line.size() / 4 * 3);
-  for (size_t i = 0; i < line.size(); i += 4) {
-    const int a = value(line[i]), b = value(line[i + 1]);
-    const bool pad2 = line[i + 2] == '=', pad3 = line[i + 3] == '=';
-    const int c = pad2 ? 0 : value(line[i + 2]), d = pad3 ? 0 : value(line[i + 3]);
-    if (a < 0 || b < 0 || c < 0 || d < 0 || (pad2 && !pad3) || ((pad2 || pad3) && i + 4 != line.size()))
-      return false;
-    const unsigned v = unsigned(a) << 18 | unsigned(b) << 12 | unsigned(c) << 6 | unsigned(d);
-    z.push_back(char(v >> 16));
-    if (!pad2)
-      z.push_back(char(v >> 8));
-    if (!pad3)
-      z.push_back(char(v));
-  }
-  const unsigned long long size = ZSTD_getFrameContentSize(z.data(), z.size());
-  if (size == ZSTD_CONTENTSIZE_ERROR || size == ZSTD_CONTENTSIZE_UNKNOWN || size > (1u << 20))
-    return false;
-  out.resize(size_t(size));
-  const size_t n = ZSTD_decompress(out.data(), out.size(), z.data(), z.size());
-  return !ZSTD_isError(n) && n == out.size();
-}
-
-class ByteWriter {
-public:
-  template <typename T>
-  void Put(const T &value) {
-    const auto *p = reinterpret_cast<const char *>(&value);
-    bytes_.insert(bytes_.end(), p, p + sizeof(T));
-  }
-  void PutBytes(const void *data, size_t size) {
-    const auto *p = static_cast<const char *>(data);
-    bytes_.insert(bytes_.end(), p, p + size);
-  }
-  const std::vector<char> &Bytes() const { return bytes_; }
-
-private:
-  std::vector<char> bytes_;
-};
-
-class ByteReader {
-public:
-  ByteReader(const char *data, size_t size) : data_(data), size_(size) {}
-  template <typename T>
-  bool Get(T &value) {
-    if (size_ - at_ < sizeof(T))
-      return false;
-    std::memcpy(&value, data_ + at_, sizeof(T));
-    at_ += sizeof(T);
-    return true;
-  }
-  bool GetBytes(void *out, size_t size) {
-    if (size_ - at_ < size)
-      return false;
-    std::memcpy(out, data_ + at_, size);
-    at_ += size;
-    return true;
-  }
-
-private:
-  const char *data_;
-  size_t size_;
-  size_t at_ = 0;
-};
-
-// The key as stored: the shader pointers as their cache hashes.
-PipelineKey StoredKey(const PipelineKey &key) {
-  PipelineKey stored = key;
-  const auto *vs = static_cast<const ShaderCacheEntry *>(key.vertex_shader);
-  const auto *ps = static_cast<const ShaderCacheEntry *>(key.pixel_shader);
-  const uint64_t vs_hash = vs ? vs->hash : 0, ps_hash = ps ? ps->hash : 0;
-  static_assert(sizeof(stored.vertex_shader) == sizeof(uint64_t));
-  std::memcpy(&stored.vertex_shader, &vs_hash, sizeof(vs_hash));
-  std::memcpy(&stored.pixel_shader, &ps_hash, sizeof(ps_hash));
-  return stored;
-}
-
-std::vector<char> EncodeRecord(const PipelineKey &key, const HostVertexLayout &layout) {
-  ByteWriter w;
-  w.Put(StoredKey(key));
-  for (u32 s = 0; s < kMaxVertexStreams; ++s) {
-    w.Put(u8(layout.streams[s].used ? 1 : 0));
-    w.Put(u32(layout.streams[s].host_stride));
-  }
-  w.Put(u32(layout.input_elements.size()));
-  for (const plume::RenderInputElement &e : layout.input_elements) {
-    const std::string name = e.semanticName ? e.semanticName : "";
-    w.Put(u8(name.size()));
-    w.PutBytes(name.data(), name.size());
-    w.Put(u32(e.semanticIndex));
-    w.Put(u32(e.location));
-    w.Put(u32(e.format));
-    w.Put(u32(e.slotIndex));
-    w.Put(u32(e.alignedByteOffset));
-  }
-  return w.Bytes();
-}
-
-// A listed pipeline, as the worker threads build it.
+// A specialised pipeline, as the worker threads build it.
 struct Job {
   PipelineKey key{};
   uint64_t hash = 0;
@@ -697,341 +498,22 @@ struct Job {
   u32 shaders_missing = 0;
 };
 
-bool DecodeRecord(const char *data, size_t size, Job &job) {
-  ByteReader r(data, size);
-  PipelineKey stored;
-  if (!r.Get(stored))
-    return false;
-  uint64_t vs_hash, ps_hash;
-  std::memcpy(&vs_hash, &stored.vertex_shader, sizeof(vs_hash));
-  std::memcpy(&ps_hash, &stored.pixel_shader, sizeof(ps_hash));
-  const ShaderCacheEntry *vs = FindShaderEntry(vs_hash);
-  const ShaderCacheEntry *ps = ps_hash ? FindShaderEntry(ps_hash) : nullptr;
-  if (!vs || (ps_hash && !ps))
-    return false;  // a shader this build lacks
-  job.key = stored;
-  job.key.vertex_shader = vs;
-  job.key.pixel_shader = ps;
-  // fnxf_xiii_2 (2026-10-20): the key as this configuration makes it. A record written with other keys on (Renut's blend
-  // skip before package 30, an A/B half) would be built ahead for no draw, and its shader variants compiled at run time
-  // (the DKSH cache leaves them out): emulator runs compiled three blend-skip variants at every start.
-  if (!fnxf_xiii_2::renut_gpu::BlendSkipOn())
-    job.key.blend_skip = 0;
-  if (!fnxf_xiii_2::renut_gpu::OutputTrimOn())
-    job.key.output_trim = 0;
-  if (!fnxf_xiii_2::renut_gpu::AlphaSpecOn())
-    job.key.alpha_func = 0;
-  if (!fnxf_xiii_2::renut_gpu::BoolSpecOn()) {
-    std::memset(job.key.bool_mask, 0, sizeof(job.key.bool_mask));
-    std::memset(job.key.bool_values, 0, sizeof(job.key.bool_values));
+// fnxf_xiii_2 (2026-12-31): a job of its own: the elements' names copied, the shared layout can go meanwhile.
+void SetJob(Job &job, const PipelineKey &key, uint64_t hash, const HostVertexLayout &layout) {
+  job.key = key;
+  job.hash = hash;
+  job.layout = layout;
+  for (plume::RenderInputElement &e : job.layout.input_elements) {
+    job.names.emplace_back(e.semanticName ? e.semanticName : "");
+    e.semanticName = job.names.back().c_str();
   }
-  job.key.reserved = 0;
-  job.hash = HashKey(job.key);
-  for (u32 s = 0; s < kMaxVertexStreams; ++s) {
-    u8 used;
-    u32 stride;
-    if (!r.Get(used) || !r.Get(stride))
-      return false;
-    job.layout.streams[s].used = used != 0;
-    job.layout.streams[s].host_stride = stride;
-  }
-  u32 count;
-  if (!r.Get(count) || count > 64)
-    return false;
-  for (u32 i = 0; i < count; ++i) {
-    u8 length;
-    std::string name;
-    u32 index, location, format, slot, offset;
-    if (!r.Get(length))
-      return false;
-    name.resize(length);
-    if (!r.GetBytes(name.data(), length) || !r.Get(index) || !r.Get(location) || !r.Get(format) ||
-        !r.Get(slot) || !r.Get(offset)) {
-      return false;
-    }
-    job.names.push_back(std::move(name));
-    job.layout.input_elements.emplace_back(job.names.back().c_str(), index, location,
-                                           plume::RenderFormat(format), slot, offset);
-  }
-  return true;
-}
-
-// The list's records, and the file the new ones are appended to. Render
-// thread, except the load at the start.
-// fnxf_xiii_2 (2026-10-20, Peggle 2's report on the DKSH cache): a flushed stream only reaches the file system service,
-// which may keep it buffered; a game closed with HOME (or stopped in the emulator) lost the records of the run, so the
-// same pipelines (and their shader variants) were built again at every start. The file is synced to the card at most
-// once a second (kListSyncNs: the records of the last second may still be lost), not per record (a new area appends
-// hundreds).
-struct PipelineList {
-  std::FILE *out = nullptr;
-  bool failed = false;
-  std::unordered_set<uint64_t> listed;  // key hashes in the file
-  std::chrono::steady_clock::time_point last_sync{};
-  bool unsynced = false;
-  static constexpr auto kListSync = std::chrono::seconds(1);
-
-  void Sync() {
-    if (!out || !unsynced)
-      return;
-    std::fflush(out);
-#if defined(_WIN32)
-    _commit(_fileno(out));
-#else
-    fsync(fileno(out));
-#endif
-    unsynced = false;
-    last_sync = std::chrono::steady_clock::now();
-  }
-
-  void Append(const PipelineKey &key, uint64_t hash, const HostVertexLayout &layout) {
-    // fnxf_xiii_2 (2026-11-16): the record form leaves key.reserved out (constant 914's bits, the A/B halves, the
-    // upscale pass's mark), so a key with reserved bits is listed as the key without them, once: by its own hash it
-    // was never among the file's hashes at the next start, and every session appended its record again.
-    if (key.reserved) {
-      PipelineKey plain = key;
-      plain.reserved = 0;
-      hash = HashKey(plain);
-    }
-    if (failed || !listed.insert(hash).second)
-      return;
-    if (!out) {
-      const std::filesystem::path path = fnxf_xiii_2::renut_gpu::ShaderDataPath(REXCVAR_GET(renut_pipeline_list));
-      std::error_code ec;
-      const bool fresh = !std::filesystem::exists(path, ec) || std::filesystem::file_size(path, ec) == 0;
-      out = std::fopen(path.string().c_str(), "ab");
-      if (!out) {
-        failed = true;
-        RGPU_WARN("Pipeline list {} cannot be written; pipelines are not built ahead next time",
-                  path.string());
-        return;
-      }
-      if (fresh) {
-        const std::string header = ListHeaderLine();  // fnxf_xiii_2 (2026-11-15): text
-        std::fwrite(header.data(), 1, header.size(), out);
-      }
-    }
-    const std::string line = ListLine(EncodeRecord(key, layout));
-    std::fwrite(line.data(), 1, line.size(), out);
-    std::fflush(out);
-    unsynced = true;
-    if (std::chrono::steady_clock::now() - last_sync >= kListSync)
-      Sync();
-  }
-};
-PipelineList g_list;
-
-}  // namespace
-
-// fnxf_xiii_2 (2026-10-20): the list's last records synced to the card a second after they were written, if no record
-// came after them (the render thread, once a frame).
-void SyncPipelineListLocked() {
-  if (g_list.unsynced && std::chrono::steady_clock::now() - g_list.last_sync >= PipelineList::kListSync)
-    g_list.Sync();
-}
-
-namespace {
-
-// The records of the list file; empty (and the file started over) when it
-// is missing or from another version.
-// fnxf_xiii_2 (2026-11-15): the binary list of before (its records kept for the text list it becomes).
-std::vector<std::unique_ptr<Job>> LoadBinaryList(const std::filesystem::path &path, std::unordered_set<uint64_t> &seen,
-                                                 std::vector<std::vector<char>> &records) {
-  std::vector<std::unique_ptr<Job>> jobs;
-  std::ifstream in(path, std::ios::binary);
-  if (!in)
-    return jobs;
-  const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  in.close();
-  ListHeader header{};
-  if (bytes.size() >= sizeof(header))
-    std::memcpy(&header, bytes.data(), sizeof(header));
-  const bool header_ok = bytes.size() >= sizeof(header) && std::memcmp(header.magic, kListMagic, 4) == 0 &&
-                         header.streams == kMaxVertexStreams;
-  const bool valid = header_ok && header.version == kListVersion && header.key_size == sizeof(PipelineKey);
-  // fnxf_xiii_2 (2026-10-18): a version 3 list (before alpha_func): its keys get the fields after output_trim as 0 (the
-  // generic pipelines, which the specialised ones draw with until they are built), and the file is written again as
-  // version 4.
-  const bool v3 = header_ok && header.version == 3 && header.key_size == kListV3KeySize;
-  if (!valid && !v3)
-    return jobs;
-  std::vector<char> converted;
-  if (v3) {
-    ListHeader h4 = header;
-    h4.version = kListVersion;
-    h4.key_size = sizeof(PipelineKey);
-    converted.resize(sizeof(h4));
-    std::memcpy(converted.data(), &h4, sizeof(h4));
-  }
-  size_t at = sizeof(header);
-  std::vector<char> record;
-  while (bytes.size() - at >= sizeof(u32)) {
-    u32 size;
-    std::memcpy(&size, bytes.data() + at, sizeof(size));
-    at += sizeof(size);
-    if (bytes.size() - at < size)
-      break;  // cut short (the game closed while writing)
-    const char *data = bytes.data() + at;
-    u32 data_size = size;
-    if (v3) {
-      if (size < kListV3KeySize)
-        break;
-      record.assign(data, data + kListV3KeySize);
-      record.resize(sizeof(PipelineKey), 0);
-      record.insert(record.end(), data + kListV3KeySize, data + size);
-      data = record.data();
-      data_size = u32(record.size());
-      const size_t o = converted.size();
-      converted.resize(o + sizeof(u32) + data_size);
-      std::memcpy(converted.data() + o, &data_size, sizeof(u32));
-      std::memcpy(converted.data() + o + sizeof(u32), data, data_size);
-    }
-    auto job = std::make_unique<Job>();
-    if (DecodeRecord(data, data_size, *job) && seen.insert(job->hash).second) {
-      jobs.push_back(std::move(job));
-      records.emplace_back(data, data + data_size);
-    }
-    at += size;
-  }
-  return jobs;
-}
-
-std::vector<std::unique_ptr<Job>> LoadList() {
-  std::vector<std::unique_ptr<Job>> jobs;
-  const std::filesystem::path path = fnxf_xiii_2::renut_gpu::ShaderDataPath(REXCVAR_GET(renut_pipeline_list));
-  std::unordered_set<uint64_t> seen;
-  std::error_code ec;
-  if (std::filesystem::exists(path, ec)) {
-    std::ifstream in(path, std::ios::binary);
-    std::string line;
-    std::vector<char> record;
-    bool header = false, zstd = true;
-    size_t lines = 0, bad = 0;
-    std::vector<std::vector<char>> hex_records;  // a hex list's records, written again as zstd lines
-    while (in && std::getline(in, line)) {
-      if (!line.empty() && line.back() == '\r')
-        line.pop_back();
-      if (line.empty())
-        continue;
-      if (line[0] == '#') {
-        if (!header && !ListHeaderOk(line, zstd))
-          break;  // another version's list
-        header = true;
-        continue;
-      }
-      if (!header)
-        break;  // not a pipeline list
-      ++lines;
-      auto job = std::make_unique<Job>();
-      if (!ListLineBytes(line, record, zstd) || !DecodeRecord(record.data(), record.size(), *job)) {
-        ++bad;
-        continue;
-      }
-      if (seen.insert(job->hash).second) {
-        jobs.push_back(std::move(job));
-        if (!zstd)
-          hex_records.push_back(record);
-      }
-    }
-    in.close();
-    if (!header) {
-      // Another version (or not a list): put aside, a new one is started.
-      std::filesystem::rename(path, path.string() + ".old", ec);
-      RGPU_INFO("Pipeline list {}: another version or not a list, kept as {}.old; a new one is started", path.string(),
-                path.string());
-      seen.clear();
-      jobs.clear();
-    } else {
-      RGPU_INFO("Pipeline list {}: {} pipelines ({} lines, {} not read)", path.string(), jobs.size(), lines, bad);
-      if (!zstd) {
-        // fnxf_xiii_2 (2026-11-15): hex lines (the first text form): written again as zstd lines.
-        std::string text = ListHeaderLine();
-        for (const std::vector<char> &r : hex_records)
-          text += ListLine(r);
-        std::ofstream outf(path, std::ios::binary | std::ios::trunc);
-        if (outf)
-          outf.write(text.data(), std::streamsize(text.size()));
-        RGPU_INFO("Pipeline list {}: hex lines written again as zstd lines ({} pipelines)", path.string(),
-                  hex_records.size());
-      }
-    }
-  } else {
-    // @T@ (2026-11-15): the binary list of before, converted once (the .bin kept as .bin.converted).
-    std::filesystem::path binary = path;
-    binary.replace_extension(".bin");
-    std::vector<std::vector<char>> records;
-    if (binary != path && std::filesystem::exists(binary, ec)) {
-      jobs = LoadBinaryList(binary, seen, records);
-      std::string text = ListHeaderLine();
-      for (const std::vector<char> &r : records)
-        text += ListLine(r);
-      std::ofstream outf(path, std::ios::binary | std::ios::trunc);
-      if (outf && outf.write(text.data(), std::streamsize(text.size()))) {
-        outf.close();
-        std::filesystem::rename(binary, binary.string() + ".converted", ec);
-        RGPU_INFO("Pipeline list {}: {} pipelines converted to the text list {}", binary.string(), jobs.size(),
-                  path.string());
-      }
-    }
-  }
-  // fnxf_xiii_2 (2026-11-18, the user: ship the lists with a release without overwriting the player's own): a release's
-  // list, the recorded list's name with "_release" (pipeline_list_release.txt), read only and never written. Its
-  // pipelines are built ahead as the recorded list's are, and are 'listed' (Append does not add them to the recorded
-  // list again). An update ships it and leaves the recorded list alone.
-  {
-    std::filesystem::path release = path;
-    release.replace_filename(path.stem().string() + "_release" + path.extension().string());
-    if (std::filesystem::exists(release, ec)) {
-      std::ifstream in(release, std::ios::binary);
-      std::string line;
-      std::vector<char> record;
-      bool header = false, zstd = true;
-      size_t lines = 0, bad = 0, added = 0;
-      while (in && std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r')
-          line.pop_back();
-        if (line.empty())
-          continue;
-        if (line[0] == '#') {
-          if (!header && !ListHeaderOk(line, zstd))
-            break;  // another version's list: not used
-          header = true;
-          continue;
-        }
-        if (!header)
-          break;
-        ++lines;
-        auto job = std::make_unique<Job>();
-        if (!ListLineBytes(line, record, zstd) || !DecodeRecord(record.data(), record.size(), *job)) {
-          ++bad;
-          continue;
-        }
-        if (seen.insert(job->hash).second) {
-          jobs.push_back(std::move(job));
-          ++added;
-        }
-      }
-      if (header)
-        RGPU_INFO("Pipeline list {} (the release's): {} pipelines not in the recorded list ({} lines, {} not read)",
-                  release.string(), added, lines, bad);
-      else
-        RGPU_INFO("Pipeline list {} (the release's): another version or not a list, not used", release.string());
-    }
-  }
-  // Records of shaders this build lacks stay out of 'listed': a later build
-  // that has them lists the pipelines again.
-  g_list.listed = std::move(seen);
-  return jobs;
 }
 
 // ---------------------------------------------------------------------------
-// Building the listed pipelines ahead
+// The specialised pipelines, built beside the render thread
 // ---------------------------------------------------------------------------
 //
-// A listed pipeline is built once the game has made both of its shaders (a
-// level's shaders come with its load), not at the start: the list holds every
-// level ever played, and the driver keeps each built pipeline's shaders and
-// code in host memory. What is built stays built.
+// fnxf_xiii_2 (2026-12-31): there is no pipeline list any more: nothing is built ahead of its first draw (27,000 pipelines nobody drew with, some 80 MB).
 
 struct Prebuild {
   std::mutex mutex;
@@ -1039,7 +521,7 @@ struct Prebuild {
   std::condition_variable done;  // a job reached Done, or a worker ended
   std::vector<std::unique_ptr<Job>> jobs;
   std::unordered_map<uint64_t, std::vector<Job *>> by_hash;
-  std::deque<Job *> queue;       // shaders all made; may have been claimed since
+  std::deque<Job *> queue;       // shaders all made
   // fnxf_xiii_2 (2026-11-06): the specialised ones apart, taken only when 'queue' is empty: a draw of a specialised key
   // not built yet draws with its generic pipeline meanwhile, one of another key has nothing to draw with and the render
   // thread builds it itself. Runs af454352/085a600a/3c8ba2bc, each area entry: 45-56 specialised pipelines done by the
@@ -1057,10 +539,6 @@ struct Prebuild {
   std::unordered_map<const ShaderCacheEntry *, std::unique_ptr<plume::RenderShader>> shaders;
 };
 Prebuild g_prebuild;
-// fnxf_xiii_2 (2026-11-06, [pipes]): the largest queue lengths and building count seen at a claim this frame, the workers.
-uint32_t g_claim_queue = 0, g_claim_spec_queue = 0, g_claim_building = 0, g_claim_workers = 0;
-uint32_t g_claim_position = 0;  // the furthest a claimed job was from the queue's front (1 = first), this frame
-
 bool Specialised(const PipelineKey &key);  // further down
 
 // Requires g_prebuild.mutex.
@@ -1140,7 +618,7 @@ void QueueOrWait(Job &job) {
     EnqueueLocked(job);
 }
 
-// fnxf_xiii_2: the prebuild workers, started once (by the list at the start, or by the first specialised pipeline).
+// fnxf_xiii_2: the prebuild workers, started once (by the first specialised pipeline).
 // Requires g_prebuild.mutex.
 void StartWorkersLocked() {
   if (g_prebuild.workers != 0 || g_prebuild.stop || g_prebuild.started)
@@ -1173,36 +651,17 @@ SpecState SpecialisedPipeline(const PipelineKey &key, uint64_t hash, const HostV
     if (!j->pipeline)
       return SpecState::Failed;
     out = std::move(j->pipeline);
+    // fnxf_xiii_2 (2026-12-31): the job goes: a pipeline thrown out later (EvictLocked) is asked for again like a new one.
+    jobs.erase(std::find(jobs.begin(), jobs.end(), j));
+    if (jobs.empty())
+      g_prebuild.by_hash.erase(hash);
+    const auto at = std::find_if(g_prebuild.jobs.begin(), g_prebuild.jobs.end(), [j](const auto &p) { return p.get() == j; });
+    std::swap(*at, g_prebuild.jobs.back());
+    g_prebuild.jobs.pop_back();
     return SpecState::Ready;
   }
-  // A job of its own, self-contained (the record form copies the layout's names), as the list's are.
   auto job = std::make_unique<Job>();
-  const std::vector<char> record = EncodeRecord(key, layout);
-  if (!DecodeRecord(record.data(), record.size(), *job))
-    return SpecState::Failed;
-  // fnxf_xiii_2 (2026-11-16): the record form leaves key.reserved out (DecodeRecord zeroes it): constant 914's bits
-  // 8-10 (the motion vectors) and the A/B halves. The job is this key's own, so it takes them from the key: its
-  // pipeline is built with them, and the job is found again by the key that asked (a job that did not match was
-  // queued again by every draw of its key).
-  job->key.reserved = key.reserved;
-  job->hash = HashKey(job->key);
-  // A key the record form still does not reproduce takes the generic pipeline for good.
-  if (std::memcmp(&job->key, &key, sizeof(key)) != 0) {
-    static uint32_t logged = 0;
-    if (logged++ < 4) {
-      const auto *x = reinterpret_cast<const uint8_t *>(&key), *y = reinterpret_cast<const uint8_t *>(&job->key);
-      size_t at = 0;
-      while (at < sizeof(key) && x[at] == y[at])
-        ++at;
-      uint32_t wx = 0, wy = 0;
-      std::memcpy(&wx, x + (at & ~size_t(3)), 4);
-      std::memcpy(&wy, y + (at & ~size_t(3)), 4);
-      RGPU_INFO("[pipelines] a specialised key that its record does not reproduce (key {:016X}; first difference at "
-                "byte {} of {}: {:08X} asked, {:08X} from the record): the generic pipeline for it (said 4 times)",
-                hash, at, sizeof(key), wx, wy);
-    }
-    return SpecState::Failed;
-  }
+  SetJob(*job, key, hash, layout);
   Job *j = job.get();
   g_prebuild.jobs.push_back(std::move(job));
   jobs.push_back(j);
@@ -1224,46 +683,6 @@ bool Specialised(const PipelineKey &key) {
 
 // Render thread: specialised keys whose build failed (they draw with the generic pipeline).
 std::unordered_set<uint64_t> g_spec_failed;
-
-// The listed pipeline for the key, when the list has it: built by a worker
-// (waited for when one is building it), or nullptr with 'claimed' set when no
-// worker has started it, which the caller then builds itself. Render thread.
-plume::RenderPipeline *TakePrebuilt(const PipelineKey &key, uint64_t hash,
-                                    std::unique_ptr<plume::RenderPipeline> &out, bool &claimed,
-                                    bool &shaders_missing) {
-  claimed = false;
-  shaders_missing = false;
-  std::unique_lock lock(g_prebuild.mutex);
-  auto it = g_prebuild.by_hash.find(hash);
-  if (it == g_prebuild.by_hash.end())
-    return nullptr;
-  Job *job = nullptr;
-  for (Job *j : it->second) {
-    if (std::memcmp(&j->key, &key, sizeof(key)) == 0)
-      job = j;
-  }
-  if (!job)
-    return nullptr;
-  if (job->stage == Job::Stage::Pending) {
-    job->stage = Job::Stage::Done;  // the render thread's now
-    claimed = true;
-    shaders_missing = job->shaders_missing != 0;  // fnxf_xiii_2 (2026-11-06): not queued yet (its shaders not all made)
-    // fnxf_xiii_2 (2026-11-06, [pipes]): the workers' state when the render thread had to take a listed job itself.
-    g_claim_queue = std::max<uint32_t>(g_claim_queue, uint32_t(g_prebuild.queue.size()));
-    g_claim_spec_queue = std::max<uint32_t>(g_claim_spec_queue, uint32_t(g_prebuild.spec_queue.size()));
-    g_claim_building = std::max<uint32_t>(g_claim_building, g_prebuild.building);
-    g_claim_workers = g_prebuild.workers;
-    {
-      const auto at = std::find(g_prebuild.queue.begin(), g_prebuild.queue.end(), job);
-      if (at != g_prebuild.queue.end())
-        g_claim_position = std::max<uint32_t>(g_claim_position, uint32_t(at - g_prebuild.queue.begin()) + 1);
-    }
-    return nullptr;
-  }
-  g_prebuild.done.wait(lock, [job] { return job->stage == Job::Stage::Done; });
-  out = std::move(job->pipeline);
-  return out.get();
-}
 
 } // namespace
 
@@ -1363,17 +782,45 @@ plume::RenderPipeline *GetPipelineLocked(const PipelineKey &key, const PipelineI
 }
 
 // fnxf_xiii_2 (2026-11-05, the bursts): the render thread's own time getting pipelines, by how: built here (no prebuild
-// job, or one not started: TakePrebuilt claimed it), waited for a worker building it, a specialised one built here.
+// job), a specialised one built by a worker taken over.
 // The [burst] line's "pipelines" is every thread's building (the prebuild workers' too). Render thread.
 struct PipeFrame {
-  uint32_t built = 0, waited = 0, spec = 0;
-  uint32_t built_listed = 0;  // fnxf_xiii_2 (2026-11-06): of 'built', listed ones whose prebuild had not started
-  uint32_t built_unqueued = 0;  // of those, the ones not even queued (a shader of theirs made only just now)
-  double built_ms = 0, waited_ms = 0, spec_ms = 0;
+  uint32_t built = 0, spec = 0;
+  double built_ms = 0, spec_ms = 0;
 } g_pipe_frame;
 
 double MsSinceNs(std::chrono::steady_clock::time_point t0) {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+// fnxf_xiii_2 (2026-12-31, the user): at most kPipelinesMax pipelines. When they are that many, all go that were not made in this frame, nor used in it so far, nor in
+// the one before. (The GPU: a pipeline is state that went into the commands; its shaders' code stays.) All of them in use: the limit is passed. 'keep': the bucket
+// a reference of the caller's points to.
+constexpr size_t kPipelinesMax = 4096;
+size_t g_pipeline_count = 0, g_pipelines_evicted = 0;
+uint32_t g_pipeline_frame = 1, g_evicted_frame = 0;
+
+uint32_t PipelineFrameLocked() { return g_pipeline_frame; }
+
+static void EvictLocked(uint64_t keep) {
+  if (g_pipeline_count < kPipelinesMax || g_evicted_frame == g_pipeline_frame)
+    return;
+  g_evicted_frame = g_pipeline_frame;
+  size_t gone = 0;
+  for (auto it = g_pipelines.begin(); it != g_pipelines.end();) {
+    gone += std::erase_if(it->second, [](const CachedPipeline &c) { return c.pipeline && c.pipeline->usedFrame + 1 < g_pipeline_frame; });
+    it = it->second.empty() && it->first != keep ? g_pipelines.erase(it) : std::next(it);
+  }
+  g_pipeline_count -= gone;
+  g_pipelines_evicted += gone;
+  if (!gone)
+    return;
+  g_prebuild_epoch.fetch_add(1, std::memory_order_release);  // the state objects (native_state.inl) look theirs up again
+  // Every pointer kept beside the map. (A draw's reuse of the last one's asks for the same count of lookups: not after a lookup.)
+  g_last_pipeline = nullptr;
+  g_spec_pending.clear();
+  std::memset(static_cast<void *>(g_pipeline_memo), 0, sizeof(g_pipeline_memo));
+  RGPU_INFO("[pipelines] {} of {} not used in this frame or the one before: thrown out", gone, gone + g_pipeline_count);
 }
 
 static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const PipelineInputs &inputs, uint8_t &kind,
@@ -1412,7 +859,9 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
     if (state != SpecState::Pending)
       g_spec_pending.erase(hash);
     if (state == SpecState::Ready && ready) {
-      g_list.Append(key, hash, *inputs.layout);
+      EvictLocked(hash);
+      ready->usedFrame = g_pipeline_frame;
+      ++g_pipeline_count;
       bucket.push_back({key, std::move(ready)});
       g_last_key = key;
       g_last_pipeline = bucket.back().pipeline.get();
@@ -1439,22 +888,10 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
     }
     return pipeline;
   }
-  std::unique_ptr<plume::RenderPipeline> pipeline;
-  bool claimed = false, shaders_missing = false;
-  const auto take_start = std::chrono::steady_clock::now();
-  if (!TakePrebuilt(key, hash, pipeline, claimed, shaders_missing)) {
-    const auto build_start = std::chrono::steady_clock::now();
-    pipeline = Build(key, inputs);
-    ++g_pipe_frame.built;
-    g_pipe_frame.built_listed += claimed ? 1 : 0;
-    g_pipe_frame.built_unqueued += claimed && shaders_missing ? 1 : 0;
-    g_pipe_frame.built_ms += MsSinceNs(build_start);
-    if (pipeline && !claimed)
-      g_list.Append(key, hash, *inputs.layout);
-  } else {
-    ++g_pipe_frame.waited;
-    g_pipe_frame.waited_ms += MsSinceNs(take_start);
-  }
+  const auto build_start = std::chrono::steady_clock::now();
+  std::unique_ptr<plume::RenderPipeline> pipeline = Build(key, inputs);
+  ++g_pipe_frame.built;
+  g_pipe_frame.built_ms += MsSinceNs(build_start);
   if (!pipeline) {
     static uint32_t logged = 0;
     if (!ReportDeviceLost(State().device.get()) && logged++ < 32) {
@@ -1470,6 +907,11 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
                  u32(key.topology));
     }
   }
+  if (pipeline) {
+    EvictLocked(hash);
+    pipeline->usedFrame = g_pipeline_frame;
+    ++g_pipeline_count;
+  }
   bucket.push_back({key, std::move(pipeline)});
   plume::RenderPipeline *result = bucket.back().pipeline.get();
   if (result) {
@@ -1477,19 +919,6 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
     g_last_pipeline = result;
   }
   return result;
-}
-
-void StartPipelinePrebuild() {
-  std::vector<std::unique_ptr<Job>> jobs = LoadList();
-  if (jobs.empty())
-    return;
-  std::lock_guard lock(g_prebuild.mutex);
-  g_prebuild.jobs = std::move(jobs);
-  for (const auto &job : g_prebuild.jobs) {
-    g_prebuild.by_hash[job->hash].push_back(job.get());
-    QueueOrWait(*job);
-  }
-  StartWorkersLocked();  // fnxf_xiii_2: shared with the specialised pipelines'
 }
 
 void StopPipelinePrebuild() {
@@ -1534,11 +963,8 @@ PipelineCounts PipelineCountsLocked() {
       counts.built += cached.pipeline ? 1 : 0;
   }
   std::lock_guard lock(g_prebuild.mutex);
-  counts.listed = g_prebuild.jobs.size();
-  for (const auto &job : g_prebuild.jobs) {
-    counts.prebuilt_unused += job->pipeline ? 1 : 0;
-    counts.waiting += job->stage == Job::Stage::Pending && job->shaders_missing ? 1 : 0;
-  }
+  counts.jobs = g_prebuild.jobs.size();
+  counts.evicted = g_pipelines_evicted;
   return counts;
 }
 
@@ -1547,23 +973,14 @@ PipelineCounts PipelineCountsLocked() {
 void PipelineFrameReportLocked(uint64_t frame) {
   const PipeFrame p = g_pipe_frame;
   g_pipe_frame = {};
-  const uint32_t claim_queue = g_claim_queue, claim_spec_queue = g_claim_spec_queue, claim_building = g_claim_building,
-                 claim_position = g_claim_position;
-  g_claim_queue = g_claim_spec_queue = g_claim_building = g_claim_position = 0;
-  if (!fnxf_xiii_2::frame_timing::On() || p.built_ms + p.waited_ms + p.spec_ms < 3.0)
+  ++g_pipeline_frame;
+  if (!fnxf_xiii_2::frame_timing::On() || p.built_ms + p.spec_ms < 3.0)
     return;
   static uint32_t logged = 0;
   if (logged++ >= 200)
     return;
-  RGPU_INFO("[pipes] frame {}: the render thread on pipelines {:.1f} ms: built here {} in {:.1f} ms ({} in the list "
-            "with their prebuild not started, {} of them not queued yet for a shader made only now; {} not in the list), "
-            "waited for a prebuild worker {} in {:.1f} ms, "
-            "specialised ones built {} in {:.1f} ms; at the claims: {} generic and {} specialised jobs queued (a claimed "
-            "one at most {} from the front), {} of {} workers building",
-            frame, p.built_ms + p.waited_ms + p.spec_ms, p.built, p.built_ms, p.built_listed, p.built_unqueued,
-            p.built - p.built_listed,
-            p.waited, p.waited_ms, p.spec, p.spec_ms, claim_queue, claim_spec_queue, claim_position, claim_building,
-            g_claim_workers);
+  RGPU_INFO("[pipes] frame {}: the render thread on pipelines {:.1f} ms: built here {} in {:.1f} ms, specialised ones built {} in {:.1f} ms", frame,
+            p.built_ms + p.spec_ms, p.built, p.built_ms, p.spec, p.spec_ms);
 }
 
 } // namespace renut::gpu

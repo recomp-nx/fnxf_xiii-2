@@ -1,4 +1,5 @@
 // fnxf_xiii_2 (2026-10-17): Renut's renderer on plume's deko3d back end (fnxf_xiii_2_renut_deko3d.h, docs/deko3d-renderer.md).
+#include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/render/draw.h"  // fnxf_xiii_2 (2026-11-05): rtw ([rtwork])
 #include "renut_engine/gpu/fnxf_xiii_2_renut_deko3d.h"
 
@@ -525,7 +526,7 @@ void LoadCacheOnce() {
       DEKO3D_LOG_INFO("[deko3d] DKSH cache {}: generation {}: {} records above {} registers to compile again", c.path,
                   kCacheGen, regen_marked, kRescueAbove);
   }
-  if (REXCVAR_GET(log_diagnostics)) REXLOG_INFO("[deko3d] DKSH cache {}: {} variants ({} of them fast passes to compile again){}; loaded in {} ms ({} "
+  if (FNXF_LOG_ON(log_deko3d)) REXLOG_INFO("[deko3d] DKSH cache {}: {} variants ({} of them fast passes to compile again){}; loaded in {} ms ({} "
               "from {}.idx, {} records read one by one), its index written in {} ms",
               c.path, c.index.Size(), c.fast.size(), c.file.IsOpen() ? "" : " (cannot write it)",
               (t_read - t_start) / 1000000, from_index, c.path, walked, (NowNs() - t_read) / 1000000);
@@ -679,7 +680,7 @@ class ShaderMetaFile {
     end_ = int64_t(at);
     file_.Flush();
     open_ = true;
-    if (REXCVAR_GET(log_diagnostics)) REXLOG_INFO("[deko3d] shader metadata: {} shaders ({})", metas_.size(), path);
+    if (FNXF_LOG_ON(log_deko3d)) REXLOG_INFO("[deko3d] shader metadata: {} shaders ({})", metas_.size(), path);
   }
 
   // The shader's metadata when it is the one for this text (key).

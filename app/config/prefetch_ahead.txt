@@ -2,9 +2,9 @@
 #   <guest address of a load> lines|ahead|array <numbers>   # <the load's instruction> in <function>: <share>
 # Found by the memtrace kit's search (the base's tools/prefetch_tune.py, miss_replay's model of the Switch's caches) on
 # two Xenia recordings of XIII-2 (learned on the first, judged on the second): 52 rules, 3.69 % of the model's cycles
-# gone on the second. Here the 29 worth 0.02 % or more (the share after each rule: how much more the judged
-# recording's cycles are without it). Those in sub_828E2BA8 and sub_8251B768 work only while those functions' natives
-# are switched off (fnxf_xiii_2_native_effect_tracks, fnxf_xiii_2_native_apply_textures). The instruction after # is
+# gone on the second. Here the 27 worth 0.02 % or more (the share after each rule: how much more the judged
+# recording's cycles are without it). Those in sub_828E2BA8 work only while that function's native
+# is switched off (fnxf_xiii_2_native_effect_tracks). The instruction after # is
 # checked against the generated code's note at the address: a rule whose note differs is not put in (named at the end
 # of the run). In app/config, not app/: tools/leaf_dead_stores.py takes the addresses in app/*.txt for functions whose
 # address is taken.
@@ -24,7 +24,6 @@
 82BD2F40 ahead 128                                      # lwz r6,0(r29) in sub_82BD2EC0: +0.07 %
 82BD2F2C lines 0 194 268 60                             # lwz r29,8(r31) in sub_82BD2EC0: +0.05 %
 82989BBC lines 204 48 440 288f                          # lwzx r3,r29,r11 in sub_82989B88: +0.04 %
-8251B7FC lines 32f 78f                                  # lwz r4,4(r26) in sub_8251B768: +0.04 %
 829A4450 lines 68f                                      # lwzx r10,r10,r4 in sub_829A43F0: +0.04 %
 82980264 array 48 160                                   # lwzx r11,r11,r30 in sub_82980218: +0.03 %
 82BB9CCC ahead 256                                      # lwz r11,0(r29) in sub_82BB9C80: +0.03 %
@@ -33,7 +32,6 @@
 82BD2F44 ahead 64                                       # lwz r9,0(r11) in sub_82BD2EC0: +0.03 %
 82BD4E3C lines 0 56 348 396 428                         # lwz r11,268(r31) in sub_82BD4DA0: +0.03 %
 82996120 ahead -64                                      # lwz r10,-4(r5) in sub_829960E0: +0.02 %
-8284BF84 ahead 128f                                     # lwz r10,24(r5) in sub_8284BF60: +0.02 %
 828AAC14 lines 80f 496f 416f 352f 754f 672f 608f        # lwz r31,64(r3) in sub_828AABF0: +0.02 %
 828862A4 ahead 64                                       # lwz r7,0(r11) in sub_82886250: +0.02 %
 82970E90 ahead 512                                      # lwz r6,16(r7) in sub_82970E68: +0.02 %

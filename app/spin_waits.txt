@@ -1,0 +1,6 @@
+# fnxf_xiii_2 (2026-12-31, from fnxf_xiii_lr): guest polling loops that wait for a word to become non-zero ("lwz rX,off(rY); cmplwi rX,0;
+# beq <the lwz>"), each given a blocking wait at its head by tools/spin_waits.py (RexWaitWhileZero,
+# fnxf_xiii_2_spin_barrier.cpp: the kernel's address arbiter, woken by the barrier's arm, which stores the word).
+828BB038  # sub_828BADA0, the vfx-qix-effect worker: waits for its barrier's count (+32) to be set by the arm
+828BB24C  # the same
+828BB284  # the same

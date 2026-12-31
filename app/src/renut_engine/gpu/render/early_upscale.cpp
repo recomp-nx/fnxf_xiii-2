@@ -21,6 +21,7 @@
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/render/textures.h"
 
+REXCVAR_DECLARE(bool, fnxf_xiii_2_fsr1_half);  // render/fsr1.cpp
 REXCVAR_DEFINE_INT32(fnxf_xiii_2_early_upscale_filter, 0, "Game/Renut",
                      "Diagnostic (2026-11-10): the early upscale's filter (fnxf_xiii_2_early_upscale): 0 Lanczos-2, 1 bilinear, "
                      "2 nearest texel")
@@ -29,6 +30,7 @@ REXCVAR_DEFINE_INT32(fnxf_xiii_2_early_upscale_filter, 0, "Game/Renut",
 #if defined(PLUME_DEKO3D)
 
 #include "host_shaders/early_easu_ps.deko3d.h"
+#include "host_shaders/early_easu_h_ps.deko3d.h"  // fnxf_xiii_2 (2026-12-31, fnxf_xiii_2_fsr1_half)
 #include "host_shaders/early_upscale_ps.deko3d.h"
 #include "host_shaders/fullscreen_vs.deko3d.h"
 
@@ -49,7 +51,9 @@ plume::RenderPipeline *PipelineFor(VideoState &s, plume::RenderFormat format, bo
   if (!u.vs) {
     u.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(fullscreen_vs), "fullscreen_vs");
     u.ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(early_upscale_ps), "early_upscale_ps");
-    u.easu_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(early_easu_ps), "early_easu_ps");
+    u.easu_ps = REXCVAR_GET(fnxf_xiii_2_fsr1_half)  // fnxf_xiii_2 (2026-12-31): render/fsr1.cpp
+                    ? CreateHostShader(s.device.get(), RENUT_HOST_SHADER(early_easu_h_ps), "early_easu_h_ps")
+                    : CreateHostShader(s.device.get(), RENUT_HOST_SHADER(early_easu_ps), "early_easu_ps");
     if (!u.vs || !u.ps) {
       u.failed = true;
       RGPU_WARN("[upscale] the early upscale's shaders could not be made: the frame is scaled up at the scan-out");

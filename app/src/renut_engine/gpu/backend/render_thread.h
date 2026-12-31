@@ -45,6 +45,24 @@ void QueuePrefetched(const void *prefetch0, const void *prefetch1, std::function
 // fnxf_xiii_2 (2026-12-19, from mf2_nx, fnxf_xiii_2_renut_lockfree_queue / fnxf_xiii_2_renut_ring_draw_runs): a draw as a function and its argument
 // (prefetch0 the argument: the drawing thread's draws go into runs).
 void QueuePrefetchedPlain(const void *prefetch0, const void *prefetch1, void (*fn)(void *), void *arg);
+// fnxf_xiii_2 (2026-12-27, fnxf_xiii_2_renut_direct): no thread of its own: the renderer's work runs on the thread that asks for it,
+// at once. One thread at a time (whoever holds the renderer); a thread that finds it taken leaves its item for the
+// holder, which runs it before it lets go, so nothing waits here with a lock of its own held. Work asked for by running
+// work comes after it, as in the queue.
+bool Direct();
+// The renderer for one draw of the calling thread: waits for whoever has it, runs what was left before, takes
+// State().mutex. 'Entered' false: the caller is inside the renderer's work already (queue the draw instead).
+class DirectScope {
+public:
+  DirectScope();
+  ~DirectScope();
+  bool Entered() const { return entered_; }
+  DirectScope(const DirectScope &) = delete;
+  DirectScope &operator=(const DirectScope &) = delete;
+
+private:
+  bool entered_;
+};
 // The draw runs' line for the 10 s report (empty without them).
 std::string RingRunsReport();
 

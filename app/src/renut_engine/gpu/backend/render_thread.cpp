@@ -1,4 +1,7 @@
 #include <chrono>
+#if defined(__SWITCH__)
+#include <switch.h>
+#endif
 #include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 /**
  * @file    gpu/backend/render_thread.cpp
@@ -76,6 +79,12 @@ REXCVAR_DEFINE_BOOL(fnxf_xiii_2_renut_ring_draw_runs, true, "Game/Enhancements",
 REXCVAR_DEFINE_BOOL(fnxf_xiii_2_renut_batch_clock, true, "Game/Enhancements",
                     "Renut's render thread reads the clock once per batch of work instead of once per item (about "
                     "1,800 items a frame in City Escape); its busy time per frame is the same sum")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+// fnxf_xiii_2 (2026-12-27, the user: Renut's render thread out): render_thread.h Direct.
+REXCVAR_DEFINE_BOOL(fnxf_xiii_2_renut_direct, false, "Game/Enhancements",
+                    "Renut has no render thread: the thread that draws records the draw itself, from the device as it "
+                    "is (no copy of its state, no queue)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 #if defined(_WIN32)
@@ -162,6 +171,20 @@ bool WakeApartOn() {
   return fnxf_xiii_2::OnceFlag(on, [] { return REXCVAR_GET(fnxf_xiii_2_renut_wake_apart); });
 }
 // Ends the render thread's sleep (fnxf_xiii_2_renut_wake_apart). With or without g_mutex; never with g_sleep_mutex.
+#if defined(__SWITCH__)
+// fnxf_xiii_2 (2026-12-30, from tw2de): without a lock. The sleeper held g_sleep_mutex each time it went to sleep or came back, and the drawing thread
+// waited for it there (1.3 ms a frame at the Ark). g_wake_word: 1 once woken; who finds it 1 has nothing to do.
+std::atomic<uint32_t> g_wake_word{0};
+void WakeRenderApart() {
+  if (g_wake_word.exchange(1, std::memory_order_seq_cst) == 0)
+    svcSignalToAddress(&g_wake_word, SignalType_Signal, 0, 1);
+}
+// Until woken, or 2 ms at the most with `slices`. What it sleeps for is looked at again after it (the word is cleared first).
+void SleepRenderApart(bool slices) {
+  svcWaitForAddress(&g_wake_word, ArbitrationType_WaitIfEqual, 0, slices ? 2'000'000 : -1);
+  g_wake_word.exchange(0, std::memory_order_seq_cst);
+}
+#else
 void WakeRenderApart() {
   {
     std::lock_guard sleep(g_sleep_mutex);
@@ -169,6 +192,15 @@ void WakeRenderApart() {
   }
   g_sleep_cv.notify_one();
 }
+void SleepRenderApart(bool slices) {
+  std::unique_lock sleep(g_sleep_mutex);
+  if (slices)
+    g_sleep_cv.wait_for(sleep, std::chrono::milliseconds(2), [] { return g_wake_pending; });
+  else
+    g_sleep_cv.wait(sleep, [] { return g_wake_pending; });
+  g_wake_pending = false;
+}
+#endif
 std::condition_variable g_done_cv;  // work done: frames, fences, drains; or stopped
 // fnxf_xiii_2 (2026-10-20, from sa2-nx, fnxf_xiii_2_renut_done_notify_waiters): threads in g_done_cv's waits (under g_mutex). A done signal goes
 // only when there is one: a waiter checks its condition under g_mutex before it counts itself and sleeps, and the
@@ -340,6 +372,79 @@ void ExecuteItem(Item &item) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// fnxf_xiii_2 (2026-12-27, fnxf_xiii_2_renut_direct): render_thread.h Direct.
+// g_exec is the renderer: whoever holds it is "the render thread" (t_render_thread) until it lets go. g_left are the items
+// of threads that found it taken, and those the running work asked for: the holder runs them in order. No item is lost:
+// a thread counts its item in g_left_count and then tries g_exec; the holder lets go and then reads the count (a full
+// barrier between the two on both sides), so one of them sees the other.
+// ---------------------------------------------------------------------------
+std::mutex g_exec;
+std::mutex g_left_mutex;
+std::vector<Item> g_left;  // under g_left_mutex
+std::atomic<uint32_t> g_left_count{0};
+
+void DirectLeave(Item &&item) {
+  std::lock_guard lock(g_left_mutex);
+  g_left.push_back(std::move(item));
+  g_left_count.store(uint32_t(g_left.size()), std::memory_order_relaxed);
+}
+
+// The holder's: everything left, in order. An item may leave more.
+void DirectRunLeft() {
+  if (g_left_count.load(std::memory_order_relaxed) == 0) [[likely]]
+    return;
+  std::vector<Item> batch;
+  for (;;) {
+    batch.clear();
+    {
+      std::lock_guard lock(g_left_mutex);
+      batch.swap(g_left);
+      g_left_count.store(0, std::memory_order_relaxed);
+    }
+    if (batch.empty())
+      return;
+    for (Item &item : batch)
+      Execute(item);
+  }
+}
+
+// After g_exec was let go, or an item was left: the items nobody runs yet.
+void DirectSweep() {
+  for (;;) {
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    if (g_left_count.load(std::memory_order_relaxed) == 0 || !g_exec.try_lock())
+      return;
+    t_render_thread = true;
+    g_item_start = Clock::now();
+    DirectRunLeft();
+    g_busy += Clock::now() - g_item_start;
+    t_render_thread = false;
+    g_exec.unlock();
+  }
+}
+
+void DirectPush(Item &&item) {
+  if (t_render_thread) {  // the running work's own: after it
+    DirectLeave(std::move(item));
+    return;
+  }
+  if (!g_exec.try_lock()) {
+    DirectLeave(std::move(item));
+    DirectSweep();
+    return;
+  }
+  t_render_thread = true;
+  g_item_start = Clock::now();
+  DirectRunLeft();
+  Execute(item);
+  DirectRunLeft();
+  g_busy += Clock::now() - g_item_start;
+  t_render_thread = false;
+  g_exec.unlock();
+  DirectSweep();
+}
+
 // fnxf_xiii_2 (2026-12-19, from mf2_nx, fnxf_xiii_2_renut_lockfree_queue): Run with the ring (see g_ring). The items are taken in order as long as
 // they are published, at most kRingRun before the done bookkeeping (Drain's count, the done waiters).
 constexpr size_t kRingRun = 256;
@@ -350,6 +455,15 @@ void RunRing() {
   const bool prefetch = rex::OnceFlag(prefetch_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_renut_prefetch_next)); });
   uint64_t pos = g_dequeue.load(std::memory_order_relaxed);
   for (;;) {
+#if defined(__SWITCH__)
+    // fnxf_xiii_2 (2026-12-30, from tw2de): a short look before anything else: the next item is often about to come, a sleep and its wake cost both
+    // threads more, and the drawing thread's open run is not cut off at its first draws.
+    if (!RingReady(pos) && !g_stop_flag.load(std::memory_order_relaxed)) {
+      const uint64_t until = armGetSystemTick() + 288;  // 15 us
+      while (!RingReady(pos) && armGetSystemTick() < until)
+        __asm__ volatile("isb");
+    }
+#endif
     // (fnxf_xiii_2_renut_ring_draw_runs) caught up with the drawing thread's open run: closed and taken now.
     if (g_ring_runs && !RingReady(pos))
       CloseRingRun(pos, 3, false);
@@ -372,12 +486,7 @@ void RunRing() {
           if (RingReadySc(pos) || g_stop_flag.load(std::memory_order_acquire) ||
               g_idle_work.load(std::memory_order_relaxed))
             break;
-          std::unique_lock sleep(g_sleep_mutex);
-          if (slices)
-            g_sleep_cv.wait_for(sleep, std::chrono::milliseconds(2), [] { return g_wake_pending; });
-          else
-            g_sleep_cv.wait(sleep, [] { return g_wake_pending; });
-          g_wake_pending = false;
+          SleepRenderApart(slices);
         }
       } else if (!RingReadySc(pos)) {
         std::unique_lock lock(g_mutex);
@@ -485,14 +594,7 @@ void Run() {
         while (g_queue.empty() && !g_stopping) {
           g_render_waiting = true;
           lock.unlock();
-          {
-            std::unique_lock sleep(g_sleep_mutex);
-            if (WakeBatch() > 1)
-              g_sleep_cv.wait_for(sleep, std::chrono::milliseconds(2), [] { return g_wake_pending; });
-            else
-              g_sleep_cv.wait(sleep, [] { return g_wake_pending; });
-            g_wake_pending = false;
-          }
+          SleepRenderApart(WakeBatch() > 1);
           lock.lock();
           g_render_waiting = false;
         }
@@ -572,6 +674,10 @@ void Start() {
     InstallLateInput();  // fnxf_xiii_2 (2026-10-19, fnxf_xiii_2_late_input): the delay function (it reads the key per frame)
     std::lock_guard lock(g_mutex);
     g_running = true;
+    if (Direct()) {  // fnxf_xiii_2 (2026-12-27, fnxf_xiii_2_renut_direct): no thread
+      RGPU_INFO("[renut] no render thread: the drawing thread records its draws itself");
+      return;
+    }
     // fnxf_xiii_2 (2026-12-19, from mf2_nx, fnxf_xiii_2_renut_lockfree_queue): latched before the thread is made and before g_started's
     // release; the ring, each slot free for its position.
     g_lockfree = REXCVAR_GET(fnxf_xiii_2_renut_lockfree_queue);
@@ -842,6 +948,10 @@ bool PushRing(Item &&item, bool draw) {
 void Push(std::function<void()> work, bool locked, const void *prefetch0 = nullptr,
           const void *prefetch1 = nullptr, bool draw = false) {
   Start();
+  if (Direct()) {  // fnxf_xiii_2 (2026-12-27, fnxf_xiii_2_renut_direct)
+    DirectPush(Item{std::move(work), locked, {}});
+    return;
+  }
   if (g_lockfree) {  // fnxf_xiii_2 (2026-12-19, from mf2_nx, fnxf_xiii_2_renut_lockfree_queue)
     Item item{std::move(work), locked, {prefetch0, prefetch1}};
     if (g_accepting.load(std::memory_order_acquire) && PushRing(std::move(item), draw))
@@ -879,6 +989,32 @@ void Push(std::function<void()> work, bool locked, const void *prefetch0 = nullp
 
 } // namespace
 
+bool Direct() {
+  static std::atomic<int8_t> on{-1};
+  return fnxf_xiii_2::OnceFlag(on, [] { return REXCVAR_GET(fnxf_xiii_2_renut_direct); });
+}
+
+DirectScope::DirectScope() : entered_(!t_render_thread) {
+  if (!entered_)
+    return;
+  Start();
+  g_exec.lock();
+  t_render_thread = true;
+  DirectRunLeft();
+  ++g_item_serial;
+  State().mutex.lock();
+}
+
+DirectScope::~DirectScope() {
+  if (!entered_)
+    return;
+  State().mutex.unlock();
+  DirectRunLeft();
+  t_render_thread = false;
+  g_exec.unlock();
+  DirectSweep();
+}
+
 void Queue(std::function<void()> work) {
   Push(std::move(work), true);
 }
@@ -895,6 +1031,13 @@ void QueuePrefetched(const void *prefetch0, const void *prefetch1, std::function
 // argument): into the drawing thread's run, or a slot of its own; without the ring, as QueuePrefetched.
 void QueuePrefetchedPlain(const void *prefetch0, const void *prefetch1, void (*fn)(void *), void *arg) {
   Start();
+  if (Direct()) {  // fnxf_xiii_2 (2026-12-27, fnxf_xiii_2_renut_direct)
+    Item item;
+    item.plain = fn;
+    item.arg = arg;
+    DirectPush(std::move(item));
+    return;
+  }
   if (!g_lockfree) {
     Push([fn, arg] { fn(arg); }, true, prefetch0, prefetch1, true);
     return;
@@ -1006,6 +1149,17 @@ std::string DescribeForFenceWait(FenceWaitState *state) {
 }
 
 bool WaitForFenceProgress(std::chrono::milliseconds timeout) {
+  // fnxf_xiii_2 (2026-12-27, fnxf_xiii_2_renut_direct): the render thread's idle work (RequestIdleWork), a part at a time, by a thread
+  // that would wait here.
+  if (Direct() && g_idle_work.load(std::memory_order_relaxed) && !t_render_thread && g_exec.try_lock()) {
+    t_render_thread = true;
+    if (!StepDeferredMemExportsIdle())
+      g_idle_work.store(false, std::memory_order_relaxed);
+    t_render_thread = false;
+    g_exec.unlock();
+    DirectSweep();
+    timeout = std::chrono::milliseconds(0);
+  }
   CloseOpenRunForWait();  // fnxf_xiii_2 (2026-12-19, from mf2_nx, fnxf_xiii_2_renut_ring_draw_runs): nothing waited for stays in an open run
   std::unique_lock lock(g_mutex);
   if (!g_running || g_stopping)
@@ -1142,6 +1296,17 @@ uint64_t FramesDone() {
 }
 
 void Drain() {
+  if (Direct()) {  // fnxf_xiii_2 (2026-12-27, fnxf_xiii_2_renut_direct): once the renderer was free, all that was left has run
+    if (t_render_thread)
+      return;
+    g_exec.lock();
+    t_render_thread = true;
+    DirectRunLeft();
+    t_render_thread = false;
+    g_exec.unlock();
+    DirectSweep();
+    return;
+  }
   if (std::this_thread::get_id() != g_thread_id)
     CloseOpenRunForWait();  // fnxf_xiii_2 (2026-12-19, from mf2_nx, fnxf_xiii_2_renut_ring_draw_runs)
   std::unique_lock lock(g_mutex);

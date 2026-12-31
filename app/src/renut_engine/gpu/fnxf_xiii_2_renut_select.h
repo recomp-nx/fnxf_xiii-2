@@ -12,6 +12,7 @@
 
 #include <rex/hook.h>
 #include <rex/ppc.h>
+#include <rex/ppc/split.h>
 
 namespace fnxf_xiii_2::renut_gpu {
 
@@ -90,11 +91,23 @@ void HookTimeReport(uint64_t frames);
       }()                                                                                    \
                                      : nullptr)
 
+// fnxf_xiii_2 (2026-12-27, the split): a hook ("sub_82852A98") of a function of the D3D device: the main thread waits there for the
+// drawing thread (rex/ppc/split.h), as in the game's own (tools/split_stores.py). Not where it only looks whether a fence is done.
+namespace fnxf_xiii_2::renut_gpu {
+consteval bool UsesDevice(const char *name) {
+  uint32_t address = 0;
+  for (int i = 4; name[i]; ++i)
+    address = address * 16 + uint32_t(name[i] <= '9' ? name[i] - '0' : name[i] - 'A' + 10);
+  return address >= 0x82847600u && address < 0x8286CC00u && address != 0x828528B0u && address != 0x82856928u;
+}
+}  // namespace fnxf_xiii_2::renut_gpu
+
 // Renut's hook at an address fnxf_xiii_2 does not hook.
 #define FNXF_XIII_2_RENUT_HOOK(subroutine, function)                                         \
   REX_EXTERN(__imp__##subroutine);                                                     \
   extern "C" REX_FUNC(subroutine) {                                                    \
     if (::fnxf_xiii_2::renut_gpu::Active()) {                                                \
+      if constexpr (::fnxf_xiii_2::renut_gpu::UsesDevice(#subroutine)) REX_SPLIT_JOIN();   \
       FNXF_XIII_2_RENUT_HOOK_TIMER(#function);                                               \
       ::rex::ppc::HostToGuestFunction<function>(ctx, base);                            \
       return;                                                                          \
@@ -115,6 +128,7 @@ void HookTimeReport(uint64_t frames);
   static void fnxf_xiii_2_renut_raw_##subroutine(PPCContext& ctx, uint8_t* base);            \
   extern "C" REX_FUNC(subroutine) {                                                    \
     if (::fnxf_xiii_2::renut_gpu::Active()) {                                                \
+      if constexpr (::fnxf_xiii_2::renut_gpu::UsesDevice(#subroutine)) REX_SPLIT_JOIN();   \
       FNXF_XIII_2_RENUT_HOOK_TIMER(#subroutine);                                             \
       fnxf_xiii_2_renut_raw_##subroutine(ctx, base);                                         \
       return;                                                                          \

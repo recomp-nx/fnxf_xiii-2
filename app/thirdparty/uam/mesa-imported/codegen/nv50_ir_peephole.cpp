@@ -4915,6 +4915,13 @@ PressureSink::movable(const Instruction *i) const
       return false;
    if (i->getDef(0)->reg.file != FILE_GPR)
       return false;
+   // fnxf_xiii_2 (2026-12-05): not an output's write itself (a fragment shader's colour outputs: "mov $rN" before EXIT,
+   // a register fixed before allocation). PressureHoist moved those up to just after their values were made, above
+   // what the global sink had put at the top of the exit block (the alpha's c21.w): that then followed "mov $r0"
+   // (red), and the allocator, which sees nothing read $r0, gave it $r0: red = c21.w = 1 (LR's ballroom floor, ps
+   // 1DF00E2FC29F08C3, CompileBest's second try with flags 16384 + 65536).
+   if (writesFixedGpr(i))
+      return false;
    // SSA only (fnxf_xiii_2 2026-10-22): its result and its register sources defined once, so no other definition is
    // passed on the way
    if (i->getDef(0)->defs.size() != 1)
@@ -4994,11 +5001,10 @@ PressureSink::visit(BasicBlock *bb)
             break;
          if (j->op == OP_PHI)
             break;
-         // fnxf_xiii_2 (2026-11-17): nothing sinks past a write of a fixed register (a fragment shader's colour outputs:
-         // the "mov $rN" before EXIT). Nothing reads those registers as far as the allocator sees (the hardware does at
-         // EXIT), so an instruction placed after one could be given its register and overwrite the output: FF XIII-2's
-         // publisher logo lost its red (R0 left holding the blue channel's log2) once the motion-vector code after the
-         // shader's body was folded away (constant 914) and the outputs were written mid-block.
+         // fnxf_xiii_2 (2026-11-17, from fnxf_xiii_2): nothing sinks past a write of a fixed register (a fragment shader's
+         // colour outputs: the "mov $rN" before EXIT). Nothing reads those registers as far as the allocator sees (the
+         // hardware does at EXIT), so an instruction placed after one could be given its register and overwrite the
+         // output (with flags 2048 + 8192 + 65536: XIII-2's publisher logo lost its red; 24 of fnxf_xiii's variants).
          if (writesFixedGpr(j))
             break;
       }
