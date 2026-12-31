@@ -51,6 +51,7 @@
 REXCVAR_DECLARE(bool, log_diagnostics);  // fnxf_xiii_2 (2026-10-25): sdk/src/system/xobject.cpp
 #include <rex/hook.h>
 #include <rex/logging.h>
+#include <rex/ppc/split_locks.h>
 
 #include <rex/frame_latency.h>
 
@@ -298,6 +299,7 @@ struct Entry {
   fnxf_xiii_2::barging_lock::Word word;
   std::atomic<uint32_t> owner{0};
   uint32_t depth = 0;            // the owner's recursion depth (only the owner reads or writes it)
+  uint32_t lent = 0;             // rex/ppc/split_locks.h: how often the drawing thread has gone through it (only that thread's)
   // fnxf_xiii_2_diag_lock_contention: the outermost acquire's site and time (written by the owner, read by waiters)
   std::atomic<SiteRow *> holder{nullptr};
   int64_t held_since = 0;
@@ -371,7 +373,19 @@ int64_t TickNs() {
   return int64_t(armTicksToNs(armGetSystemTick()));
 }
 
-void LockContended(Entry &e) {
+#if defined(REX_SPLIT)
+// rex/ppc/split_locks.h: the main thread has it and stands in the join.
+bool Lend(Entry &e) {
+  const uint32_t parked = __atomic_load_n(&g_rex_split_parked, __ATOMIC_ACQUIRE);
+  if (!parked || (__atomic_load_n(&e.mutex, __ATOMIC_RELAXED) & ~0x40000000u) != parked)
+    return false;
+  ++e.lent;
+  return true;
+}
+#endif
+
+// True: gone through (Lend), not taken.
+bool LockContended(Entry &e) {
   const uint64_t budget = SpinTicks();
   const uint64_t start = armGetSystemTick();
   auto spin = [&] {
@@ -384,10 +398,27 @@ void LockContended(Entry &e) {
   if (LibnxLocks()) {
     while (spin()) {
       if (__atomic_load_n(&e.mutex, __ATOMIC_RELAXED) == 0 && mutexTryLock(&e.mutex))
-        return;
+        return false;
     }
+#if defined(REX_SPLIT)
+    if (const int role = RexSplitRole()) {
+      const uint64_t until = start + armNsToTicks(rex::split::kSplitLockWaitNs);
+      while (!mutexTryLock(&e.mutex)) {
+        if (role == 1) {
+          if (Lend(e))
+            return true;
+        } else if (armGetSystemTick() >= until) {
+          RexSplitJoin();
+          mutexLock(&e.mutex);
+          return false;
+        }
+        RexSplitWantWait();
+      }
+      return false;
+    }
+#endif
     mutexLock(&e.mutex);
-    return;
+    return false;
   }
   fnxf_xiii_2::barging_lock::AcquireContended(
       e.word, Self(),
@@ -395,6 +426,7 @@ void LockContended(Entry &e) {
         svcWaitForAddress(word, ArbitrationType_WaitIfEqual, int64_t(value), timeout_ns);
       },
       spin, TickNs);
+  return false;
 }
 
 void Lock(Entry &e) {
@@ -402,8 +434,8 @@ void Lock(Entry &e) {
     ++e.depth;
     return;
   }
-  if (!TryAcquire(e))
-    LockContended(e);
+  if (!TryAcquire(e) && LockContended(e))
+    return;
   Acquired(e);
 }
 
@@ -486,9 +518,9 @@ void MaybeReportWaits(int64_t now) {
 }
 
 // Lock() when its first try failed, with fnxf_xiii_2_diag_lock_waits: the wait timed, by lock and site.
-void LockWaitTimed(Entry &e, uint32_t lock, const PPCContext &ctx, const uint8_t *base) {
+bool LockWaitTimed(Entry &e, uint32_t lock, const PPCContext &ctx, const uint8_t *base) {
   const int64_t t0 = Now();
-  LockContended(e);
+  const bool lent = LockContended(e);
   const int64_t now = Now();
   const uint64_t waited = uint64_t(now - t0);
   const Site s = SiteOf(ctx, base);
@@ -505,6 +537,7 @@ void LockWaitTimed(Entry &e, uint32_t lock, const PPCContext &ctx, const uint8_t
     }
   }
   MaybeReportWaits(now);
+  return lent;
 }
 
 void LockWithWaits(Entry &e, uint32_t lock, const PPCContext &ctx, const uint8_t *base) {
@@ -512,8 +545,8 @@ void LockWithWaits(Entry &e, uint32_t lock, const PPCContext &ctx, const uint8_t
     ++e.depth;
     return;
   }
-  if (!TryAcquire(e))
-    LockWaitTimed(e, lock, ctx, base);
+  if (!TryAcquire(e) && LockWaitTimed(e, lock, ctx, base))
+    return;
   Acquired(e);
 }
 
@@ -532,7 +565,8 @@ void LockMeasured(Entry &e, uint32_t lock, const PPCContext &ctx, const uint8_t 
   if (!TryAcquire(e)) {
     SiteRow *holder = e.holder.load(std::memory_order_relaxed);
     const int64_t t0 = Now();
-    LockContended(e);
+    if (LockContended(e))
+      return;
     const uint64_t waited = uint64_t(Now() - t0);
     if (row) {
       row->waits.fetch_add(1, std::memory_order_relaxed);
@@ -571,17 +605,33 @@ bool TryLock(Entry &e) {
     ++e.depth;
     return true;
   }
-  if (!TryAcquire(e))
+  if (!TryAcquire(e)) {
+#if defined(REX_SPLIT)
+    return LibnxLocks() && RexSplitRole() == 1 && Lend(e);
+#else
     return false;
+#endif
+  }
   Acquired(e);
   return true;
 }
 
 bool Unlock(Entry &e) {
-  if (!Mine(e))
+  if (!Mine(e)) {
+#if defined(REX_SPLIT)
+    if (e.lent && RexSplitRole() == 1) {
+      --e.lent;
+      return true;
+    }
+#endif
     return false;  // ReleaseMutex by a thread that does not own it fails
-  if (--e.depth == 0)
+  }
+  if (--e.depth == 0) {
     Release(e);
+#if defined(REX_SPLIT)
+    rex::split::LockFreed();
+#endif
+  }
   return true;
 }
 

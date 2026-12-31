@@ -15,6 +15,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/ppc/split.h>
+#include <rex/ppc/split_locks.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/thread_state.h>
 #include <rex/system/xmemory.h>
@@ -137,6 +138,9 @@ void TakeDevice() noexcept {
 extern "C" {
 [[gnu::visibility("hidden")]] uint64_t *volatile g_rex_split_held = nullptr;  // (the drawing thread's)
 volatile uint32_t g_rex_split_waiter = 0;
+volatile uint32_t g_rex_split_parked = 0;  // (rex/ppc/split_locks.h)
+volatile uint32_t g_rex_split_wants = 0;
+volatile uint32_t g_rex_split_main = 0;    // the main thread's guest object
 [[gnu::visibility("hidden")]] uint8_t *volatile g_rex_split_first = nullptr;  // the first window
 
 void RexSplitThrough(uint8_t *base, uint32_t ea, uint32_t bytes) noexcept {
@@ -164,6 +168,8 @@ REX_EXTERN(__imp__sub_8290D5F8);
 REX_EXTERN(__imp__sub_8290D5F0);
 REX_EXTERN(__imp__sub_8290D618);
 REX_EXTERN(__imp__sub_829181C8);
+REX_EXTERN(__imp__sub_828E17E8);
+REX_EXTERN(__imp__sub_828E18C8);
 REX_EXTERN(__imp__sub_828E0318);
 REX_EXTERN(__imp__sub_82BF4738);
 REX_EXTERN(__imp__sub_82590988);
@@ -344,7 +350,8 @@ struct Work {
 };
 Work g_work;
 Mutex g_mutex;
-CondVar g_start, g_done;
+CondVar g_start, g_done, g_lock_free;
+Handle g_main_handle = INVALID_HANDLE, g_drawing_handle = INVALID_HANDLE;
 bool g_pending = false;                 // work given (under g_mutex)
 bool g_copy_early = false;              // pages to copy before that (under g_mutex)
 std::atomic<bool> g_busy{false};        // given and not done
@@ -469,6 +476,7 @@ int ThreadMain() {
   svcSetThreadPriority(CUR_THREAD_HANDLE, kPriority);
   auto *state = rex::runtime::ThreadState::Get();
   state->window = g_second;
+  g_drawing_handle = threadGetCurHandle();
   PPCContext &ctx = *state->context();
   rex::split::g_state_owner[1] = ctx.r13.u32;
   for (;;) {
@@ -506,6 +514,7 @@ bool Ready() {
   mutexInit(&g_freed_mutex);
   condvarInit(&g_start);
   condvarInit(&g_done);
+  condvarInit(&g_lock_free);
   g_thread = rex::system::object_ref<rex::system::XHostThread>(
       new rex::system::XHostThread(rex::system::kernel_state(), 512 * 1024, 0, [] { return ThreadMain(); }));
   g_thread->set_name("fnxf_xiii_2 drawing");
@@ -652,11 +661,16 @@ void Wait() {
   if (!g_rex_split_waiter && !g_busy.load(std::memory_order_acquire))
     return;
   mutexLock(&g_mutex);
+  if (threadGetCurHandle() == g_main_handle) {
+    __atomic_store_n(&g_rex_split_parked, g_main_handle, __ATOMIC_RELEASE);
+    condvarWakeAll(&g_lock_free);
+  }
   int seconds = 0;
   while (g_busy.load(std::memory_order_acquire)) {
     if (condvarWaitTimeout(&g_done, &g_mutex, 1000000000ull) != 0 && ++seconds <= 5)
       REXLOG_ERROR("[split] the main thread has waited {} s for the drawing", seconds);
   }
+  g_rex_split_parked = 0;
   mutexUnlock(&g_mutex);
   g_rex_split_waiter = 0;
   ClearDrawn();
@@ -764,6 +778,8 @@ bool Split(PPCContext &ctx, uint8_t *base) {
   g_lists_made.store(false, std::memory_order_release);
   g_busy.store(true, std::memory_order_release);
   g_pending = true;
+  g_main_handle = threadGetCurHandle();
+  g_rex_split_main = Word(base, ctx.r13.u32 + 0x100);
   g_rex_split_waiter = ctx.r13.u32;
   rex::split::g_state_owner[0] = ctx.r13.u32;
   condvarWakeOne(&g_start);
@@ -792,6 +808,23 @@ bool Skips(const uint8_t *base) { return g_split_frame && !rex::split::Second(ba
 using namespace fnxf_xiii_2::split;
 
 extern "C" [[gnu::noinline]] void RexSplitJoin(void) noexcept { Wait(); }
+// rex/ppc/split_locks.h
+extern "C" int RexSplitRole(void) noexcept {
+  const Handle self = threadGetCurHandle();
+  return self == g_drawing_handle ? 1 : g_rex_split_waiter && self == g_main_handle ? 2 : 0;
+}
+extern "C" void RexSplitWantWait(void) noexcept {
+  mutexLock(&g_mutex);
+  g_rex_split_wants = g_rex_split_wants + 1;
+  condvarWaitTimeout(&g_lock_free, &g_mutex, 200000);
+  g_rex_split_wants = g_rex_split_wants - 1;
+  mutexUnlock(&g_mutex);
+}
+extern "C" void RexSplitFreed(void) noexcept {
+  mutexLock(&g_mutex);
+  condvarWakeAll(&g_lock_free);
+  mutexUnlock(&g_mutex);
+}
 
 extern "C" REX_FUNC(sub_829103C0) {
   if (On()) {
@@ -845,6 +878,15 @@ FNXF_SPLIT_JOINS(8290D618)
 // could wait for ever: a loader has the interface's lock (825A5FA8) and wants a film's, the drawing wants the interface's (in the HUD's job).
 // So the join comes first.
 FNXF_SPLIT_JOINS(829181C8)
+// The same for a part of an effect that gets or gives back what it draws with: under the effects' lock (828CEBF0) down to Direct3D, and the
+// drawing of the effects takes that lock (829ED478). (The opening's fight with Bahamut stood still there.)
+#define FNXF_SPLIT_JOINS_MAIN(addr)       \
+  extern "C" REX_FUNC(sub_##addr) {       \
+    REX_SPLIT_JOIN();                     \
+    __imp__sub_##addr(ctx, base);         \
+  }
+FNXF_SPLIT_JOINS_MAIN(828E17E8)
+FNXF_SPLIT_JOINS_MAIN(828E18C8)
 
 extern "C" REX_FUNC(sub_82597430) {
   if (rex::split::Second(base))
