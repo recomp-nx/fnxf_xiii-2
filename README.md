@@ -3,7 +3,7 @@ Static Recompilation of FINAL FANTASY XIII-2 for Nintendo Switch
 
 No game files are in this repository.
 
-If you want to contribute, you can send me `fnxf_xiii_2_variants.txt`, `fnxf_xiii_2_uam_paths.txt`  `pipeline_list.txt` from `fnxf_xiii-2/shaders` folder after playing some part of game, the best would be if you would send it after finishing whole game.
+If you want to contribute, you can send me `fnxf_xiii_2_variants.txt` and `fnxf_xiii_2_uam_paths.txt` from `fnxf_xiii-2/shaders` folder after playing some part of game, the best would be if you would send it after finishing whole game.
 
 ## Additions over the Xbox 360 release
 
@@ -143,8 +143,7 @@ switch
     │   └── pl.zip
     └── shaders
         ├── fnxf_xiii_2_uam_paths_release.txt
-        ├── fnxf_xiii_2_variants_release.txt
-        └── pipeline_list_release.txt
+        └── fnxf_xiii_2_variants_release.txt
 ```
 
 List of DLCs that gives you access to whole post release content, not obligatory:
