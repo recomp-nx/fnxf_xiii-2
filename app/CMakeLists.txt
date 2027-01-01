@@ -55,13 +55,15 @@ if(FNXF_XIII_2_LTO)
     # being compiled. The whole-program analysis (WPA, one thread, with -fipa-pta) still runs at every link.
     # -flto-partition=cache: GCC's partitioning made for the cache (related symbols kept together, so a small change
     # touches few partitions); the default is "balanced". -flto-incremental-cache-size: entries (one a partition)
-    # after which the oldest are pruned, a soft limit: 512 is about four links' partitions (128 each by default).
+    # after which the oldest are pruned.
     # Several links may share the cache (GCC locks it). FNXF_XIII_2_LTO_INCREMENTAL=OFF: the links as before.
+    # (2027-01-01) The size must be more than the partitions of one link: with 512 and some more of them the first ones were thrown out before the
+    # link's last step read them ("cannot find ltrans0000.ltrans.o").
     option(FNXF_XIII_2_LTO_INCREMENTAL "With FNXF_XIII_2_LTO: cache the link's code generation per partition (GCC -flto-incremental)" ON)
     if(FNXF_XIII_2_LTO_INCREMENTAL)
         set(FNXF_XIII_2_LTO_CACHE "${CMAKE_BINARY_DIR}/lto-cache")
         file(MAKE_DIRECTORY "${FNXF_XIII_2_LTO_CACHE}")
-        add_link_options("-flto-incremental=${FNXF_XIII_2_LTO_CACHE}" -flto-incremental-cache-size=512 -flto-partition=cache)
+        add_link_options("-flto-incremental=${FNXF_XIII_2_LTO_CACHE}" -flto-incremental-cache-size=8192 -flto-partition=cache)
     endif()
 endif()
 message(STATUS "fnxf_xiii_2: optimisation ${FNXF_XIII_2_OPT_FLAG}, link-time optimisation ${FNXF_XIII_2_LTO} (incremental: ${FNXF_XIII_2_LTO_INCREMENTAL})")
