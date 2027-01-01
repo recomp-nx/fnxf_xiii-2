@@ -483,6 +483,22 @@ void FreeKept(PPCContext &ctx, uint8_t *base) {
   g_freeing.store(false, std::memory_order_release);
 }
 
+// (Setting) The places the update itself has set since the split.
+struct Place {
+  PPCFunc *set;
+  uint32_t object;
+};
+Mutex g_places_mutex;
+std::atomic<bool> g_settings_open{false};  // from the split until the notes are carried out
+std::vector<Place> g_update_set;           // (under the mutex) what the update has set since
+void NoteUpdateSet(PPCFunc *set, uint32_t object) {
+  if (!g_settings_open.load(std::memory_order_acquire))
+    return;
+  mutexLock(&g_places_mutex);
+  g_update_set.push_back({set, object});
+  mutexUnlock(&g_places_mutex);
+}
+
 int ThreadMain() {
   svcSetThreadCoreMask(CUR_THREAD_HANDLE, kCore, 1u << kCore);
   svcSetThreadPriority(CUR_THREAD_HANDLE, kPriority);
@@ -524,6 +540,7 @@ bool Ready() {
   g_rex_split_first = rex::split::Real(g_second);
   mutexInit(&g_mutex);
   mutexInit(&g_freed_mutex);
+  mutexInit(&g_places_mutex);
   condvarInit(&g_start);
   condvarInit(&g_done);
   condvarInit(&g_lock_free);
@@ -784,6 +801,7 @@ bool Split(PPCContext &ctx, uint8_t *base) {
   g_work.pacer = Word(base, kPacer);
   CopyPages(g_early, base, g_second);  // (what the drawing thread has not copied yet)
   g_keep_freed.store(true, std::memory_order_release);
+  g_settings_open.store(true, std::memory_order_release);
   FindPages(g_pages, base);
   TakeLeft(g_pages.list);
   mutexLock(&g_mutex);
@@ -815,6 +833,8 @@ uint32_t Passes(PPCContext &ctx, uint8_t *base) {
 // What an effect sets for the picture when it is drawn (829DEC10): a setting is a block of memory at a place of the object of settings, made,
 // written over or freed by 827CD6F0, 827CDC00, 827CE440 and 827CE5D0. The update reads and frees them too, without a lock: to the game the drawing is
 // done by then. So the drawing thread only notes what is to be set, and the main thread sets it when the next frame begins.
+// What the update sets or takes away itself after the split (an effect that ends takes its setting away: 829DF4C8) comes after the drawing in the game's
+// order, so it stands and the drawing's note for the same place is left out. (A note carried out after it left the setting of an effect that was gone.)
 struct Setting {
   PPCFunc *set;
   uint32_t object;
@@ -829,6 +849,15 @@ void NoteSetting(PPCFunc *set, const PPCContext &ctx, const uint8_t *base, uint3
   g_settings.push_back(s);
 }
 void ApplySettings(PPCContext &ctx, uint8_t *base) {
+  if (!g_settings_open.load(std::memory_order_relaxed))
+    return;
+  mutexLock(&g_places_mutex);
+  g_settings_open.store(false, std::memory_order_release);
+  std::erase_if(g_settings, [](const Setting &s) {
+    return std::any_of(g_update_set.begin(), g_update_set.end(), [&](const Place &p) { return p.set == s.set && p.object == s.object; });
+  });
+  g_update_set.clear();
+  mutexUnlock(&g_places_mutex);
   if (g_settings.empty())
     return;
   const PPCContext saved = ctx;
@@ -1254,8 +1283,10 @@ FNXF_SPLIT_ON_FIRST(8255D940)
   extern "C" REX_FUNC(sub_##addr) {       \
     if (rex::split::Second(base))         \
       NoteSetting(__imp__sub_##addr, ctx, base, size); \
-    else                                  \
+    else {                                \
+      NoteUpdateSet(__imp__sub_##addr, ctx.r3.u32); \
       __imp__sub_##addr(ctx, base);       \
+    }                                     \
   }
 FNXF_SPLIT_SETTING(827CD6F0, 28)
 FNXF_SPLIT_SETTING(827CDC00, 8)
