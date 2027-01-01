@@ -300,6 +300,7 @@ struct Entry {
   std::atomic<uint32_t> owner{0};
   uint32_t depth = 0;            // the owner's recursion depth (only the owner reads or writes it)
   uint32_t lent = 0;             // rex/ppc/split_locks.h: how often the drawing thread has gone through it (only that thread's)
+  uint8_t kept[20];              // (and what the game's object of the lock had then: Lend)
   // fnxf_xiii_2_diag_lock_contention: the outermost acquire's site and time (written by the owner, read by waiters)
   std::atomic<SiteRow *> holder{nullptr};
   int64_t held_since = 0;
@@ -374,12 +375,29 @@ int64_t TickNs() {
 }
 
 #if defined(REX_SPLIT)
-// rex/ppc/split_locks.h: the main thread has it and stands in the join.
-bool Lend(Entry &e) {
-  const uint32_t parked = __atomic_load_n(&g_rex_split_parked, __ATOMIC_ACQUIRE);
-  if (!parked || (__atomic_load_n(&e.mutex, __ATOMIC_RELAXED) & ~0x40000000u) != parked)
+extern "C" uint8_t *volatile g_rex_split_first;  // the first window (fnxf_xiii_2_split.cpp)
+// rex/ppc/split_locks.h: the main thread has it and stands in the join. Some of the game's locks keep their owner (+4, and its thread at +16) and how
+// often it has entered (+8) in their object, and the drawing's stores reach the first window where the two were the same: so the main thread's own
+// words are kept and put back when the drawing leaves.
+void PutBack(Entry &e) {
+  uint8_t *const words = g_rex_split_first + e.key.load(std::memory_order_relaxed) + 4;
+  std::memcpy(words, e.kept, 8);
+  uint64_t kept, now;
+  std::memcpy(&kept, e.kept + 12, 8);
+  std::memcpy(&now, words + 12, 8);
+  if (now == ~uint64_t(0) && kept != now)  // (only where there is such a word: set to none)
+    std::memcpy(words + 12, e.kept + 12, 8);
+}
+bool Lend(Entry &e, uint64_t waited) {
+  if ((__atomic_load_n(&e.mutex, __ATOMIC_RELAXED) & ~0x40000000u) != g_rex_split_main_handle || !RexSplitMayEnter(waited))
     return false;
-  ++e.lent;
+  // (standing still it gives nothing back: the lock is the main thread's or was before it stood)
+  if ((__atomic_load_n(&e.mutex, __ATOMIC_ACQUIRE) & ~0x40000000u) != g_rex_split_main_handle) {
+    RexSplitReturned();
+    return false;
+  }
+  if (e.lent++ == 0)
+    std::memcpy(e.kept, g_rex_split_first + e.key.load(std::memory_order_relaxed) + 4, sizeof(e.kept));
   return true;
 }
 #endif
@@ -401,19 +419,19 @@ bool LockContended(Entry &e) {
         return false;
     }
 #if defined(REX_SPLIT)
-    if (const int role = RexSplitRole()) {
-      const uint64_t until = start + armNsToTicks(rex::split::kSplitLockWaitNs);
+    const int role = RexSplitRole();
+    if (role == 1) {
       while (!mutexTryLock(&e.mutex)) {
-        if (role == 1) {
-          if (Lend(e))
-            return true;
-        } else if (armGetSystemTick() >= until) {
-          RexSplitJoin();
-          mutexLock(&e.mutex);
-          return false;
-        }
-        RexSplitWantWait();
+        if (Lend(e, armTicksToNs(armGetSystemTick() - start)))
+          return true;
+        RexSplitWantWait(&e);
       }
+      return false;
+    }
+    if (role == 2) {
+      RexSplitStands(true);
+      mutexLock(&e.mutex);
+      RexSplitStands(false);
       return false;
     }
 #endif
@@ -607,7 +625,7 @@ bool TryLock(Entry &e) {
   }
   if (!TryAcquire(e)) {
 #if defined(REX_SPLIT)
-    return LibnxLocks() && RexSplitRole() == 1 && Lend(e);
+    return LibnxLocks() && RexSplitRole() == 1 && Lend(e, 0);
 #else
     return false;
 #endif
@@ -620,7 +638,9 @@ bool Unlock(Entry &e) {
   if (!Mine(e)) {
 #if defined(REX_SPLIT)
     if (e.lent && RexSplitRole() == 1) {
-      --e.lent;
+      if (--e.lent == 0)
+        PutBack(e);
+      RexSplitReturned();
       return true;
     }
 #endif
@@ -629,7 +649,7 @@ bool Unlock(Entry &e) {
   if (--e.depth == 0) {
     Release(e);
 #if defined(REX_SPLIT)
-    rex::split::LockFreed();
+    rex::split::LockFreed(&e);
 #endif
   }
   return true;

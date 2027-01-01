@@ -138,9 +138,10 @@ void TakeDevice() noexcept {
 extern "C" {
 [[gnu::visibility("hidden")]] uint64_t *volatile g_rex_split_held = nullptr;  // (the drawing thread's)
 volatile uint32_t g_rex_split_waiter = 0;
-volatile uint32_t g_rex_split_parked = 0;  // (rex/ppc/split_locks.h)
-volatile uint32_t g_rex_split_wants = 0;
-volatile uint32_t g_rex_split_main = 0;    // the main thread's guest object
+// (rex/ppc/split_locks.h)
+const void *volatile g_rex_split_want = nullptr;
+volatile uint32_t g_rex_split_main = 0;
+volatile uint32_t g_rex_split_main_handle = 0;
 [[gnu::visibility("hidden")]] uint8_t *volatile g_rex_split_first = nullptr;  // the first window
 
 void RexSplitThrough(uint8_t *base, uint32_t ea, uint32_t bytes) noexcept {
@@ -168,6 +169,14 @@ REX_EXTERN(__imp__sub_8290D5F8);
 REX_EXTERN(__imp__sub_8290D5F0);
 REX_EXTERN(__imp__sub_8290D618);
 REX_EXTERN(__imp__sub_829181C8);
+REX_EXTERN(__imp__sub_82BF4258);
+REX_EXTERN(__imp__sub_82517F68);
+REX_EXTERN(__imp__sub_82517DF0);
+REX_EXTERN(__imp__sub_8255D940);
+REX_EXTERN(__imp__sub_827CD6F0);
+REX_EXTERN(__imp__sub_827CDC00);
+REX_EXTERN(__imp__sub_827CE440);
+REX_EXTERN(__imp__sub_827CE5D0);
 REX_EXTERN(__imp__sub_828E17E8);
 REX_EXTERN(__imp__sub_828E18C8);
 REX_EXTERN(__imp__sub_828E0318);
@@ -351,6 +360,9 @@ struct Work {
 Work g_work;
 Mutex g_mutex;
 CondVar g_start, g_done, g_lock_free;
+// The main thread: in the join; in a lock's queue. What the drawing has gone through meanwhile and not left yet.
+std::atomic<bool> g_parked{false}, g_stands{false};
+std::atomic<uint32_t> g_lent{0};
 Handle g_main_handle = INVALID_HANDLE, g_drawing_handle = INVALID_HANDLE;
 bool g_pending = false;                 // work given (under g_mutex)
 bool g_copy_early = false;              // pages to copy before that (under g_mutex)
@@ -662,7 +674,7 @@ void Wait() {
     return;
   mutexLock(&g_mutex);
   if (threadGetCurHandle() == g_main_handle) {
-    __atomic_store_n(&g_rex_split_parked, g_main_handle, __ATOMIC_RELEASE);
+    g_parked.store(true);
     condvarWakeAll(&g_lock_free);
   }
   int seconds = 0;
@@ -670,7 +682,7 @@ void Wait() {
     if (condvarWaitTimeout(&g_done, &g_mutex, 1000000000ull) != 0 && ++seconds <= 5)
       REXLOG_ERROR("[split] the main thread has waited {} s for the drawing", seconds);
   }
-  g_rex_split_parked = 0;
+  g_parked.store(false);
   mutexUnlock(&g_mutex);
   g_rex_split_waiter = 0;
   ClearDrawn();
@@ -778,7 +790,7 @@ bool Split(PPCContext &ctx, uint8_t *base) {
   g_lists_made.store(false, std::memory_order_release);
   g_busy.store(true, std::memory_order_release);
   g_pending = true;
-  g_main_handle = threadGetCurHandle();
+  g_rex_split_main_handle = g_main_handle = threadGetCurHandle();
   g_rex_split_main = Word(base, ctx.r13.u32 + 0x100);
   g_rex_split_waiter = ctx.r13.u32;
   rex::split::g_state_owner[0] = ctx.r13.u32;
@@ -800,6 +812,40 @@ uint32_t Passes(PPCContext &ctx, uint8_t *base) {
   return n;
 }
 
+// What an effect sets for the picture when it is drawn (829DEC10): a setting is a block of memory at a place of the object of settings, made,
+// written over or freed by 827CD6F0, 827CDC00, 827CE440 and 827CE5D0. The update reads and frees them too, without a lock: to the game the drawing is
+// done by then. So the drawing thread only notes what is to be set, and the main thread sets it when the next frame begins.
+struct Setting {
+  PPCFunc *set;
+  uint32_t object;
+  bool some;  // else: taken away
+  alignas(16) uint8_t value[176];
+};
+std::vector<Setting> g_settings;  // the drawing thread's while it draws, the main thread's after the join
+void NoteSetting(PPCFunc *set, const PPCContext &ctx, const uint8_t *base, uint32_t size) {
+  Setting s{set, ctx.r3.u32, ctx.r4.u32 != 0, {}};
+  if (s.some)
+    std::memcpy(s.value, base + ctx.r4.u32, size);
+  g_settings.push_back(s);
+}
+void ApplySettings(PPCContext &ctx, uint8_t *base) {
+  if (g_settings.empty())
+    return;
+  const PPCContext saved = ctx;
+  const uint32_t value = (saved.r1.u32 - 0x100) & ~15u;
+  for (const Setting &s : g_settings) {
+    if (base[s.object])
+      continue;  // (this one keeps the address it is given, not the value: the caller's stack)
+    std::memcpy(base + value, s.value, sizeof(s.value));
+    ctx.r1.u64 = value - 0x80;
+    ctx.r3.u64 = s.object;
+    ctx.r4.u64 = s.some ? value : 0;
+    s.set(ctx, base);
+  }
+  ctx = saved;
+  g_settings.clear();
+}
+
 // On the main thread (the first window) in a frame that was split.
 bool Skips(const uint8_t *base) { return g_split_frame && !rex::split::Second(base); }
 }  // namespace
@@ -813,11 +859,36 @@ extern "C" int RexSplitRole(void) noexcept {
   const Handle self = threadGetCurHandle();
   return self == g_drawing_handle ? 1 : g_rex_split_waiter && self == g_main_handle ? 2 : 0;
 }
-extern "C" void RexSplitWantWait(void) noexcept {
+extern "C" void RexSplitWantWait(const void *lock) noexcept {
   mutexLock(&g_mutex);
-  g_rex_split_wants = g_rex_split_wants + 1;
+  g_rex_split_want = lock;
   condvarWaitTimeout(&g_lock_free, &g_mutex, 200000);
-  g_rex_split_wants = g_rex_split_wants - 1;
+  g_rex_split_want = nullptr;
+  mutexUnlock(&g_mutex);
+}
+extern "C" bool RexSplitMayEnter(uint64_t waited) noexcept {
+  g_lent.fetch_add(1);  // (before the look: RexSplitStands clears its mark, then looks here)
+  if (g_parked.load() || (waited >= rex::split::kSplitLendAfterNs && g_stands.load()))
+    return true;
+  g_lent.fetch_sub(1);
+  return false;
+}
+extern "C" void RexSplitReturned(void) noexcept {
+  if (g_lent.fetch_sub(1) == 1 && !g_parked.load())
+    RexSplitFreed();
+}
+extern "C" void RexSplitStands(bool stands) noexcept {
+  g_stands.store(stands);
+  if (stands || !g_lent.load())
+    return;
+  // (while it waits here it stands still too: the drawing may want what it has just been given)
+  g_stands.store(true);
+  mutexLock(&g_mutex);
+  do {
+    while (g_lent.load())
+      condvarWaitTimeout(&g_lock_free, &g_mutex, 200000);
+    g_stands.store(false);
+  } while (g_lent.load() && (g_stands.store(true), true));
   mutexUnlock(&g_mutex);
 }
 extern "C" void RexSplitFreed(void) noexcept {
@@ -840,8 +911,10 @@ extern "C" REX_FUNC(sub_829103C0) {
       return;  // the drawing thread's
     }
   }
-  if (ctx.r3.u32 == Word(base, kStages))
+  if (ctx.r3.u32 == Word(base, kStages)) {
+    ApplySettings(ctx, base);
     renut::gpu::DrawingBegins();
+  }
   __imp__sub_829103C0(ctx, base);
 }
 #define FNXF_SPLIT_DRAWS(addr)            \
@@ -1066,6 +1139,16 @@ FNXF_SPLIT_ASKS(82986838)
 FNXF_SPLIT_ASKS(82980028)
 FNXF_SPLIT_ASKS(82980218)
 FNXF_SPLIT_ASKS(8297EC60)
+// Which of a model's shapes an effect has now (+108), and its box with it (82BF4738): every user sets its own first. The effect workers and the update
+// set theirs while the drawing runs: the drawing's stays in its copy.
+extern "C" REX_FUNC(sub_82BF4258) {
+  if (!rex::split::Second(base)) {
+    __imp__sub_82BF4258(ctx, base);
+    return;
+  }
+  const OwnScope own;
+  __imp__sub_82BF4258(ctx, base);
+}
 // (vector of pointers, room for how many): its beginning, end and the end of its room
 extern "C" REX_FUNC(sub_8297FBF8) {
   const uint32_t vector = ctx.r3.u32, most = ctx.r4.u32;
@@ -1145,6 +1228,39 @@ extern "C" REX_FUNC(sub_8251CC60) {
   else
     __imp__sub_8251CC60(ctx, base);
 }
+// The game's register of its blocks (82E6CFE0, lists of all threads under one lock) with what is taken and freed through it: as the heaps.
+extern "C" REX_FUNC(sub_82517F68) {  // (heap, size, ..)
+  if (!rex::split::Second(base)) {
+    __imp__sub_82517F68(ctx, base);
+    return;
+  }
+  const uint32_t size = ctx.r4.u32;
+  OnFirst(__imp__sub_82517F68, ctx, base);
+  if (ctx.r3.u32)
+    BringBlock(base, ctx.r3.u32 - 16, size + 16);
+}
+#define FNXF_SPLIT_ON_FIRST(addr)         \
+  extern "C" REX_FUNC(sub_##addr) {       \
+    if (rex::split::Second(base))         \
+      OnFirst(__imp__sub_##addr, ctx, base); \
+    else                                  \
+      __imp__sub_##addr(ctx, base);       \
+  }
+FNXF_SPLIT_ON_FIRST(82517DF0)  // (block)
+// A file's name put together (the HUD asks for its pictures so, then 8251CC60) in a buffer from a pool of all threads, given back at the end.
+FNXF_SPLIT_ON_FIRST(8255D940)
+// (NoteSetting) (the object, the value or none)
+#define FNXF_SPLIT_SETTING(addr, size)    \
+  extern "C" REX_FUNC(sub_##addr) {       \
+    if (rex::split::Second(base))         \
+      NoteSetting(__imp__sub_##addr, ctx, base, size); \
+    else                                  \
+      __imp__sub_##addr(ctx, base);       \
+  }
+FNXF_SPLIT_SETTING(827CD6F0, 28)
+FNXF_SPLIT_SETTING(827CDC00, 8)
+FNXF_SPLIT_SETTING(827CE440, 176)
+FNXF_SPLIT_SETTING(827CE5D0, 48)
 extern "C" REX_FUNC(sub_828A2A88) {  // (heap, block)
   if (rex::split::Second(base))
     OnFirst(__imp__sub_828A2A88, ctx, base);

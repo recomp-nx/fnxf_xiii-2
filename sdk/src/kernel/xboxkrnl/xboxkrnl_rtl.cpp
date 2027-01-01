@@ -435,33 +435,30 @@ inline uint32_t CriticalSectionOwner(PPCContext& ctx, uint8_t* base) {
 
 // default_spin: the tries for a section initialised without a spin count (kernel_critsec_spin).
 #if defined(__SWITCH__) && defined(REX_SPLIT)
-extern "C" volatile uint32_t g_rex_split_main;  // the main thread's guest object
-// rex/ppc/split_locks.h: the main thread has it and stands in the join: entered once more in its name (RtlLeaveCriticalSection takes that back).
-static bool SplitLend(X_RTL_CRITICAL_SECTION* cs) {
-  if (!__atomic_load_n(&g_rex_split_parked, __ATOMIC_ACQUIRE) || cs->owning_thread != g_rex_split_main) return false;
+// rex/ppc/split_locks.h: the main thread has it and stands still: entered once more in its name (RtlLeaveCriticalSection takes that back).
+static bool SplitLend(X_RTL_CRITICAL_SECTION* cs, uint64_t waited) {
+  const auto mains = [cs] {
+    asm volatile("" ::: "memory");
+    return cs->owning_thread == g_rex_split_main;
+  };
+  if (!mains() || !RexSplitMayEnter(waited)) return false;
+  if (!mains()) {
+    RexSplitReturned();
+    return false;
+  }
   rex::thread::atomic_inc(&cs->lock_count);
   cs->recursion_count++;
   return true;
 }
-// The two halves of a frame wait here, never in the kernel's queue. False: as any other thread.
-static bool SplitEnter(X_RTL_CRITICAL_SECTION* cs, uint32_t cur_thread) {
-  const int role = RexSplitRole();
-  if (!role) return false;
-  const uint64_t until = armGetSystemTick() + armNsToTicks(rex::split::kSplitLockWaitNs);
-  for (;;) {
-    if (rex::thread::atomic_cas(-1, 0, &cs->lock_count)) {
-      cs->owning_thread = cur_thread;
-      cs->recursion_count = 1;
-      return true;
-    }
-    if (role == 1) {
-      if (SplitLend(cs)) return true;
-    } else if (armGetSystemTick() >= until) {
-      RexSplitJoin();
-      return false;
-    }
-    RexSplitWantWait();
+// The drawing thread waits here, never in the kernel's queue.
+static void SplitEnter(X_RTL_CRITICAL_SECTION* cs, uint32_t cur_thread) {
+  const uint64_t start = armGetSystemTick();
+  while (!rex::thread::atomic_cas(-1, 0, &cs->lock_count)) {
+    if (SplitLend(cs, armTicksToNs(armGetSystemTick() - start))) return;
+    RexSplitWantWait(cs);
   }
+  cs->owning_thread = cur_thread;
+  cs->recursion_count = 1;
 }
 #endif
 
@@ -497,13 +494,21 @@ static void xeEnterCriticalSection(X_RTL_CRITICAL_SECTION* cs, uint32_t cur_thre
   }
 
 #if defined(__SWITCH__) && defined(REX_SPLIT)
-  if (SplitEnter(cs, cur_thread)) return;
+  const int role = RexSplitRole();
+  if (role == 1) {
+    SplitEnter(cs, cur_thread);
+    return;
+  }
+  if (role == 2) RexSplitStands(true);
 #endif
   if (rex::thread::atomic_inc(&cs->lock_count) != 0) {
     // Create a full waiter.
     REX_SYS_COUNT(rex::syscount::kCritSecWait, 1);
     xeKeWaitForSingleObject(reinterpret_cast<void*>(cs), 8, 0, 0, nullptr);
   }
+#if defined(__SWITCH__) && defined(REX_SPLIT)
+  if (role == 2) RexSplitStands(false);
+#endif
 
   assert_true(cs->owning_thread == 0);
   cs->owning_thread = cur_thread;
@@ -533,7 +538,7 @@ static uint32_t xeTryEnterCriticalSection(X_RTL_CRITICAL_SECTION* cs, uint32_t t
   }
 
 #if defined(__SWITCH__) && defined(REX_SPLIT)
-  if (RexSplitRole() == 1 && SplitLend(cs)) return 1;
+  if (RexSplitRole() == 1 && SplitLend(cs, 0)) return 1;
 #endif
   // Failed to acquire lock.
   return 0;
@@ -568,6 +573,9 @@ void RtlLeaveCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
     assert_true(cs->recursion_count >= 0);
 
     rex::thread::atomic_dec(&cs->lock_count);
+#if defined(__SWITCH__) && defined(REX_SPLIT)
+    if (cs->owning_thread == g_rex_split_main && RexSplitRole() == 1) RexSplitReturned();
+#endif
     return;
   }
 
@@ -578,7 +586,7 @@ void RtlLeaveCriticalSection_entry(ppc_ptr_t<X_RTL_CRITICAL_SECTION> cs) {
     xeKeSetEvent(reinterpret_cast<X_KEVENT*>(cs.host_address()), 1, 0);
   }
 #if defined(__SWITCH__) && defined(REX_SPLIT)
-  rex::split::LockFreed();
+  rex::split::LockFreed(cs.host_address());
 #endif
 }
 

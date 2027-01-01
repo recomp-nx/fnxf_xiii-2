@@ -78,6 +78,7 @@ struct DeviceToo { static constexpr bool kDevice = true, kRecord = false; };
 struct RecordToo { static constexpr bool kDevice = false, kRecord = true; };
 template <uint32_t N>
 inline void StoreRecord(uint32_t ea, const void* bytes) noexcept {
+  if (__builtin_expect(g_device_touched, 0)) TakeDevice();  // (it takes whole lines: this store's neighbours first)
   const uint32_t offset = ea - g_device_area;
   if (offset < 16) {  // the constants' marks: they add theirs to what the device has
     uint8_t v[16];
