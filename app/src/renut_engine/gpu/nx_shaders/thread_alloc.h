@@ -104,8 +104,8 @@ SmallRegionStats GetSmallRegionStats();
 // (Deko3DOptions::imagePiecesMax: without it, in the runs that assume a piece never comes back, the texture cache
 // takes the free pieces in the first minutes and the region finds none).
 // The region starts with kRegionStartPieces. A piece or block the pool does not have is the heap's, as before.
-constexpr uint32_t kPoolPieces = 30;
-constexpr uint32_t kRegionStartPieces = 3;
+constexpr uint32_t kPoolPieces = 29;  // fnxf_xiii_2 (2026-12-31): 30 before; 7 free at the fewest seen
+constexpr uint32_t kRegionStartPieces = 1;  // fnxf_xiii_2 (2026-12-31): 3 until the pipelines built ahead went
 constexpr uint32_t kImagePiecesMax = 8;
 // fnxf_xiii_2 (2026-12-01): the pool and the region are made by PoolStart, no longer at the process's first allocation:
 // called once, when the boot menu and the shader pre-pass are over (fnxf_xiii_2_app.h), before the game's start-up.
@@ -123,7 +123,9 @@ constexpr uint32_t kImagePiecesMax = 8;
 // it takes 2 pieces fewer and tries again; with none that fits them, kPoolPiecesMin (what is left is the game's).
 // 'info' (optional): what it found, for the log.
 constexpr uint32_t kPoolPiecesMin = 16;
-constexpr uint32_t kGameBlocksMB[] = {256, 240, 128, 96};
+// 2026-12-31: and what is taken from the heap after the pool since: the split's copy of the game's memory (rex/ppc/split.h), and 256 MB of room
+// for play.
+constexpr uint32_t kGameBlocksMB[] = {256, 240, 128, 96, 96, 256};
 struct PoolStartInfo {
   uint32_t pieces;          // reserved (0: none)
   bool game_blocks_fit;     // kGameBlocksMB could be had beside it

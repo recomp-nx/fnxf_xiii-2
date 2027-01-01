@@ -3,6 +3,7 @@
  * @brief   fnxf_xiii_2 (2026-11-07): dynamic resolution of the scene (dynamic_resolution.h).
  */
 #include "fnxf_xiii_2_once.h"  // fnxf_xiii_2 (2026-12-19, from mf2_nx)
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include "renut_engine/gpu/render/dynamic_resolution.h"
 
 #include <algorithm>
@@ -17,8 +18,11 @@
 #include "renut_engine/display_sync.h"
 #include "renut_engine/frame_interval.h"
 #include "renut_engine/gpu/backend/backend.h"
+#include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/render/render_scale.h"
 #include "renut_engine/gpu/render/surfaces.h"  // fnxf_xiii_2 (2026-12-02): BumpSurfaceEpochLocked
+
+#define DRS_LOG(...) do { if (FNXF_LOG_ON(log_drs)) REXLOG_INFO(__VA_ARGS__); } while (0)
 
 REXCVAR_DEFINE_INT32(fnxf_xiii_2_drs, 0, "Game/Enhancements",
                      "Dynamic resolution (2026-11-07): the scene drawn at a lower resolution while the GPU would not "
@@ -47,9 +51,9 @@ REXCVAR_DEFINE_INT32(fnxf_xiii_2_diag_drs_dump_after, 0, "Game/Diagnostics",
                      "Test (2026-11-19): > 0: the frame dump (fnxf_xiii_2_frame_dump) starts by itself this many frames "
                      "after dynamic resolution first turns on in 3D gameplay")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(fnxf_xiii_2_diag_drs_targets, 31, "Game/Diagnostics",
-                     "Test (2026-11-19, with fnxf_xiii_2_drs_sized): which targets are drawn at the dynamic resolution: bit 0 "
-                     "multisampled colour, 4 multisampled depth, 1 single-sampled of the screen's size, 2 the 640x1440 / 1280x1440 tiles, 3 the rest")
+REXCVAR_DEFINE_BOOL(fnxf_xiii_2_drs_sized_targets, true, "Game/Enhancements",
+                    "Dynamic resolution (2026-12-31): the scene's render targets made at the size each level draws "
+                    "(not full-size targets drawn in part), so the colour hand-over works below 100 %. Not with FSR 3.1")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(fnxf_xiii_2_diag_drs_fixed, 0, "Game/Diagnostics",
                      "Test (2026-11-07): dynamic resolution's machinery at a fixed height, in percent of the "
@@ -65,6 +69,8 @@ uint32_t RenderHeight();  // cpu/fnxf_xiii_2_render_resolution.cpp
 }
 
 namespace renut::gpu {
+
+bool Fsr3On();  // render/fsr3.cpp
 
 float g_drs_factor = 1.0f;
 
@@ -207,9 +213,9 @@ void Init() {
       for (int d = 0; d < 2; ++d) {
         const ModeRange &r = g.mode[d];
         if (!r.on)
-          REXLOG_INFO("[drs] {}: the scene's {} lines, no dynamic resolution", d ? "docked" : "handheld", h);
+          DRS_LOG("[drs] {}: the scene's {} lines, no dynamic resolution", d ? "docked" : "handheld", h);
         else
-          REXLOG_INFO("[drs] {}{}: {} of the scene's {} lines, down to {} (levels {} to {}, {} lines each), margin "
+          DRS_LOG("[drs] {}{}: {} of the scene's {} lines, down to {} (levels {} to {}, {} lines each), margin "
                       "{}%",
                       d ? "docked" : "handheld", g.fixed ? " (fixed: fnxf_xiii_2_diag_drs_fixed)" : "",
                       9 * (g.big_m - kStep * r.top), h, 9 * std::max(g.big_m - kStep * r.bottom, g.min_m), r.top,
@@ -257,16 +263,31 @@ std::atomic<bool> g_drs_dump_due{false};
 bool DrsDumpDue() { return g_drs_dump_due.exchange(false, std::memory_order_relaxed); }
 
 bool DrsSized() {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_drs_sized);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_drs_sized)); });
   return on && DrsOn();
 }
 
-uint32_t DrsTargetMask() {
-  static const uint32_t m = uint32_t(REXCVAR_GET(fnxf_xiii_2_diag_drs_targets));
-  return m;
+bool DrsShaderBit() { return DrsOn() && !DrsSized(); }
+
+bool DrsSizedTargets() {
+  static std::atomic<int8_t> on_once_{-1};  // rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_drs_sized_targets) && REXCVAR_GET(fnxf_xiii_2_drs_sized)); });
+  return on && DrsOn() && !Fsr3On();
 }
 
-bool DrsShaderBit() { return DrsOn() && !DrsSized(); }
+RenderScale DrsTargetScale(const RenderScale &resolution) {
+  RenderScale scene = resolution;
+  if (!DrsOn())
+    return scene;
+  if (!DrsSizedTargets()) {
+    scene.drs = true;
+    return scene;
+  }
+  scene.drs = false;
+  scene.sized = uint16_t(std::clamp<long>(std::lround(double(g_drs_factor) * 4096.0), 1, 4096));
+  return scene;
+}
 
 RenderScale DrsDestScale(const RenderScale &target) {
   if (!target.drs || !DrsSized())
@@ -353,7 +374,11 @@ void DrsFrameStartLocked() {
   const int level = g.gameplay ? std::clamp(g.level.load(std::memory_order_relaxed), range.top, range.bottom)
                                : g.flat ? 0 : range.top;
   const int m = LevelM(level);
+  const float before = g_drs_factor;
   g_drs_factor = float(m) / float(g.big_m);
+  // fnxf_xiii_2 (2026-12-31, fnxf_xiii_2_drs_sized_targets): another level, other targets: looked up again.
+  if (g_drs_factor != before && DrsSizedTargets())
+    BumpSurfaceEpochLocked();
   if (level != g.applied) {
     if (g.applied >= 0 && was && g.gameplay && g.changes++ < 400 && REXCVAR_GET(log_diagnostics))  // the controller's (not gameplay's on / off)
       REXLOG_INFO("[drs] {} -> {} lines (GPU load {:.0f}% of {:.1f} ms)", 9 * LevelM(g.applied), 9 * m, g.last_avg,
@@ -364,10 +389,10 @@ void DrsFrameStartLocked() {
   ++g.drawn_n;
   const auto now = Clock::now();
   if (now - g.report_at >= std::chrono::seconds(10)) {
-    if (g.report_at != Clock::time_point{} && g.drawn_n && REXCVAR_GET(log_diagnostics))
-      REXLOG_INFO("[drs] last 10 s: {:.0f} lines on average, now {} ({} changes so far; last frame {} geometry draws, {} "
+    if (g.report_at != Clock::time_point{} && g.drawn_n)
+      DRS_LOG("[drs] last 10 s: {:.1f} frames a second, {:.0f} lines on average, now {} ({} changes so far; last frame {} geometry draws, {} "
                   "others)",
-                  g.drawn_sum / g.drawn_n, 9 * m, g.changes, g.last_scene, g.last_other);
+                  double(g.drawn_n) / std::chrono::duration<double>(now - g.report_at).count(), g.drawn_sum / g.drawn_n, 9 * m, g.changes, g.last_scene, g.last_other);
     g.report_at = now;
     g.drawn_sum = 0.0;
     g.drawn_n = 0;

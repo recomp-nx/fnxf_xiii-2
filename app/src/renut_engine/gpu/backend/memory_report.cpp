@@ -497,11 +497,11 @@ void MaybeReportMemory() {
   RGPU_INFO("Memory: host: upload rings {:.0f} MB, stream cache {:.0f} MB in a {:.0f} MB pool "
             "({} streams, {} index ranges), memexport readback {:.0f} MB, command buffers "
             "{:.0f} MB in {} ({} live) + {:.0f} MB in {} spare, shader cache {:.0f} MB, "
-            "pipelines {} built + {} prebuilt unused (of {} listed, {} waiting for their shaders)",
+            "pipelines {} built, {} thrown out so far, {} specialised ones on the way",
             Mb(uploads), Mb(streams.cached_bytes), Mb(streams.pool_bytes), streams.streams,
             streams.index_ranges, Mb(readback), Mb(commands.recorded_bytes), commands.recorded,
             commands.live, Mb(commands.spare_bytes), commands.spare, Mb(ShaderCacheHostBytes()),
-            pipelines.built, pipelines.prebuilt_unused, pipelines.listed, pipelines.waiting);
+            pipelines.built, pipelines.evicted, pipelines.jobs);
 }
 
 } // namespace renut::gpu

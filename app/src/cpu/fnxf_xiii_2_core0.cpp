@@ -11,6 +11,7 @@
 // The threads make themselves known: the main thread where the frame's first draw loop starts, a worker at its first
 // job through the thunk sub_824C2C48 (both from fnxf_xiii_2_half_rate.cpp's hooks).
 #include <rex/cvar.h>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include <rex/logging.h>
 
 #include <algorithm>
@@ -91,7 +92,8 @@ void NoteEffectThread() {
   if (at >= kMaxWorkers)
     return;
   g_effects[at].store(handle, std::memory_order_relaxed);
-  static const bool configured = REXCVAR_GET(fnxf_xiii_2_core0_main_only);
+  static std::atomic<int8_t> configured_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool configured = rex::OnceFlag(configured_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_core0_main_only)); });
   if (configured || g_others_off.load(std::memory_order_relaxed))
     SetOthers(true);
   REXLOG_INFO("[core0] effect thread {} known", at);

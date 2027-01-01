@@ -12,6 +12,7 @@
 //    would have waited for (frame_interval LateLoadDeadlineUs), as it did inside that wait.
 // FF XIII's sub_821F1FE0 / sub_82725728 / sub_82725790; the pacer's layout is the same (+48 event, +52 flag, +56).
 #include <rex/cvar.h>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include <rex/hook.h>
 #include <rex/logging.h>
 
@@ -61,7 +62,8 @@ extern "C" REX_FUNC(sub_82251F28) {
       REXLOG_INFO("[pacing] the resource manager loads on in a late-started frame ({} times)", n);
     return;
   }
-  static const int32_t budget = REXCVAR_GET(fnxf_xiii_2_resmgr_min_budget_us);
+  static std::atomic<uint64_t> budget_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const int32_t budget = rex::OnceValue<int32_t>(budget_once_, [&] { return REXCVAR_GET(fnxf_xiii_2_resmgr_min_budget_us); });
   const uint64_t t0 = g_prewait_t0_us.load(std::memory_order_relaxed);
   if (budget > 0 && t0 && now - t0 < uint64_t(budget)) {
     ctx.r3.u64 = 1;

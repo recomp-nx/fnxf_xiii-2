@@ -56,9 +56,21 @@ def main():
             m = re.match(r'^loc_([0-9A-F]{8}):$', line)
             if m and m.group(1) in heads:
                 found.add(m.group(1))
-                if i + 1 >= len(lines) or lines[i + 1].strip() != 'REX_SPIN_YIELD();':
-                    out.append('\tREX_SPIN_YIELD();')
+                # fnxf_xiii_2 (2026-12-28): exactly one. loop_barriers.py puts its line between the label and the yield, so
+                # the next line alone did not show it: every run of the passes added another (four a turn by now).
+                k = i + 1
+                head = []
+                while k < len(lines) and re.match(r'^\s*REX_(?:SPIN_YIELD|LOOP_BARRIER\w*)\(\);$', lines[k]):
+                    if lines[k].strip() != 'REX_SPIN_YIELD();' or lines[k] not in head:
+                        head.append(lines[k])
+                    k += 1
+                if '\tREX_SPIN_YIELD();' not in head:
+                    head.insert(0, '\tREX_SPIN_YIELD();')
+                if head != lines[i + 1:k]:
                     changed = True
+                out.extend(head)
+                i = k
+                continue
             i += 1
         if changed:
             open(p, 'w', encoding='utf-8', newline='\n').write('\n'.join(out))

@@ -19,6 +19,7 @@
 // measuring); 3 undrawn objects and objects farther than fnxf_xiii_2_half_rate_distance from the camera.
 // In-run A/B target 24 switches it off for the "off" half.
 #include <rex/cvar.h>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include <rex/frame_latency.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -222,8 +223,10 @@ std::atomic<bool> g_slow{false};     // the main thread is the limit (fnxf_xiii_
 std::atomic<uint32_t> g_cpu_us{0};   // its smoothed CPU time a frame, for the report
 
 int Mode() {
-  static const int mode = REXCVAR_GET(fnxf_xiii_2_half_rate_objects);
-  static const bool adaptive = REXCVAR_GET(fnxf_xiii_2_half_rate_adaptive);
+  static std::atomic<uint64_t> mode_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const int mode = rex::OnceValue<int>(mode_once_, [&] { return REXCVAR_GET(fnxf_xiii_2_half_rate_objects); });
+  static std::atomic<int8_t> adaptive_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool adaptive = rex::OnceFlag(adaptive_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_half_rate_adaptive)); });
   if (g_fnxf_xiii_2_half_rate_ab_off.load(std::memory_order_relaxed))
     return 0;
   return adaptive && !g_slow.load(std::memory_order_relaxed) ? 0 : mode;
@@ -243,10 +246,12 @@ uint64_t ThreadCpuNs() {
 
 // Once a frame, on the main thread.
 void MeasureMainThread() {
-  static const bool adaptive = REXCVAR_GET(fnxf_xiii_2_half_rate_adaptive);
+  static std::atomic<int8_t> adaptive_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool adaptive = rex::OnceFlag(adaptive_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_half_rate_adaptive)); });
   if (!adaptive)
     return;
-  static const double limit_us = REXCVAR_GET(fnxf_xiii_2_half_rate_cpu_ms) * 1000.0;
+  static std::atomic<uint64_t> limit_us_once_{rex::kOnceUnset};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const double limit_us = rex::OnceDouble(limit_us_once_, [&] { return double(REXCVAR_GET(fnxf_xiii_2_half_rate_cpu_ms) * 1000.0); });
   static uint64_t last_cpu = 0;
   static auto last_wall = std::chrono::steady_clock::now();
   static double smooth_us = 0.0;
@@ -267,11 +272,14 @@ void MeasureMainThread() {
   else if (smooth_us < limit_us * 0.9)
     g_slow.store(false, std::memory_order_relaxed);
   // fnxf_xiii_2_draw_skip's cut-off, every 8 frames
-  static const bool draw_skip = REXCVAR_GET(fnxf_xiii_2_draw_skip);
+  static std::atomic<int8_t> draw_skip_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool draw_skip = rex::OnceFlag(draw_skip_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_draw_skip)); });
   static uint32_t frames = 0;
   if (draw_skip && (++frames & 7) == 0) {
-    static const float far = float(REXCVAR_GET(fnxf_xiii_2_draw_skip_far));
-    static const float near = std::min(far, float(REXCVAR_GET(fnxf_xiii_2_draw_skip_near)));
+    static std::atomic<uint64_t> far_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+    const float far = rex::OnceValue<float>(far_once_, [&] { return float(REXCVAR_GET(fnxf_xiii_2_draw_skip_far)); });
+    static std::atomic<uint64_t> near_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+    const float near = rex::OnceValue<float>(near_once_, [&] { return std::min(far, float(REXCVAR_GET(fnxf_xiii_2_draw_skip_near))); });
     float cut = std::bit_cast<float>(g_cut.load(std::memory_order_relaxed));  // 0: nothing left out
     if (smooth_us > limit_us)
       cut = cut == 0.0f ? far : std::max(near, cut * 0.95f);
@@ -297,7 +305,8 @@ int Eligible(const uint8_t *base, uint32_t with_node, int mode, uint64_t frame) 
   }
   if (mode != 3 || !g_camera_known.load(std::memory_order_relaxed))
     return 0;
-  static const float limit = float(REXCVAR_GET(fnxf_xiii_2_half_rate_distance));
+  static std::atomic<uint64_t> limit_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const float limit = rex::OnceValue<float>(limit_once_, [&] { return float(REXCVAR_GET(fnxf_xiii_2_half_rate_distance)); });
   const float x = LoadF(base, node + 96), y = LoadF(base, node + 100), z = LoadF(base, node + 104);
   if (x == 0.0f && y == 0.0f && z == 0.0f)
     return 0;  // no place of its own (the level's own objects sit at the origin)
@@ -317,15 +326,18 @@ int Eligible(const uint8_t *base, uint32_t with_node, int mode, uint64_t frame) 
 // same pointer for all of one object's jobs, which is what the two groups and the kept ticks go by.
 extern "C" REX_FUNC(sub_824C2C48) {
   fnxf_xiii_2::core0::NoteJobThread();  // cpu/fnxf_xiii_2_core0.cpp: the job workers make themselves known
-  static const int configured = REXCVAR_GET(fnxf_xiii_2_half_rate_objects);
-  static const bool physics = REXCVAR_GET(fnxf_xiii_2_half_rate_physics);
+  static std::atomic<uint64_t> configured_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const int configured = rex::OnceValue<int>(configured_once_, [&] { return REXCVAR_GET(fnxf_xiii_2_half_rate_objects); });
+  static std::atomic<int8_t> physics_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool physics = rex::OnceFlag(physics_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_half_rate_physics)); });
   if (configured == 0 && !physics) {
     __imp__sub_824C2C48(ctx, base);
     return;
   }
   const uint32_t function = Load(base, ctx.r4.u32);
   // once per job function that is a 4-instruction virtual thunk: which function it reaches (for the notes)
-  static const bool log_targets = REXCVAR_GET(log_diagnostics);
+  static std::atomic<int8_t> log_targets_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool log_targets = rex::OnceFlag(log_targets_once_, [&] { return bool(REXCVAR_GET(log_diagnostics)); });
   if (log_targets) {
     static std::atomic<uint32_t> seen[16];
     static const struct { uint32_t function, slot; } thunks[] = {
@@ -437,7 +449,8 @@ extern "C" REX_FUNC(sub_824C2C48) {
   // fnxf_xiii_2_freeze_level_animation (a TEST, 2026-11-19: is the swaying grass a bone animation of one of the
   // level's own objects?): the animation jobs of objects whose node sits at the origin are left out altogether
   // while the main thread is over its budget (in-run A/B target 31).
-  static const bool freeze = REXCVAR_GET(fnxf_xiii_2_freeze_level_animation);
+  static std::atomic<int8_t> freeze_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool freeze = rex::OnceFlag(freeze_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_freeze_level_animation)); });
   if (freeze && (kind == 1 || kind == 2) && with_node != 0 && g_slow.load(std::memory_order_relaxed) &&
       !g_fnxf_xiii_2_freeze_ab_off.load(std::memory_order_relaxed)) {
     const uint32_t node = Load(base, with_node + 184);
@@ -452,12 +465,14 @@ extern "C" REX_FUNC(sub_824C2C48) {
   const uint64_t frame = rex::latency::SwapCount();
   const int32_t kept = p->ticks.load(std::memory_order_relaxed);
   if (mode != 0) {
-    static const uint32_t undrawn_every = uint32_t(std::clamp(REXCVAR_GET(fnxf_xiii_2_half_rate_undrawn_every), 2, 8));
+    static std::atomic<uint64_t> undrawn_every_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+    const uint32_t undrawn_every = rex::OnceValue<uint32_t>(undrawn_every_once_, [&] { return uint32_t(std::clamp(REXCVAR_GET(fnxf_xiii_2_half_rate_undrawn_every), 2, 8)); });
     int rate = Eligible(base, with_node, mode == 4 ? 3 : mode, frame);
     // Mode 4: the own update (game logic) of every object farther than fnxf_xiii_2_half_rate_logic_near from the
     // camera is also halved; its animation and parts keep every frame unless the object is undrawn or far.
     if (mode == 4 && rate == 0 && kind == 0 && with_node != 0) {
-      static const float near = float(REXCVAR_GET(fnxf_xiii_2_half_rate_logic_near));
+      static std::atomic<uint64_t> near_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+      const float near = rex::OnceValue<float>(near_once_, [&] { return float(REXCVAR_GET(fnxf_xiii_2_half_rate_logic_near)); });
       const uint32_t node = Load(base, with_node + 184);
       if (node >= 0x10000u && node < 0xE0000000u && g_camera_known.load(std::memory_order_relaxed)) {
         const float x = LoadF(base, node + 96), y = LoadF(base, node + 100), z = LoadF(base, node + 104);
@@ -543,7 +558,8 @@ bool BeyondCut(const unsigned char *base, unsigned node) {
   if (cut == 0.0f || node < 0x10000u || node >= 0xE0000000u ||
       g_fnxf_xiii_2_draw_skip_ab_off.load(std::memory_order_relaxed))
     return false;
-  static const bool statics = REXCVAR_GET(fnxf_xiii_2_draw_skip_static);
+  static std::atomic<int8_t> statics_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool statics = rex::OnceFlag(statics_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_draw_skip_static)); });
   bool placed = false;
   const float d = NodeDistance(base, node, &placed);
   if (d < 0.0f || d <= cut || (!placed && !statics))
@@ -586,7 +602,8 @@ extern "C" REX_FUNC(sub_82986838) {
   // fnxf_xiii_2_shadow_distance (2026-11-19): a cut-off of its own for shadow casters (run lp5: the pass is given 74
   // placed nodes and 10 of the level's pieces a frame): while the main thread is over its budget, placed nodes
   // farther than this cast no shadow, drawn or not. 0: only fnxf_xiii_2_draw_skip's cut-off applies.
-  static const float shadow_distance = float(REXCVAR_GET(fnxf_xiii_2_shadow_distance));
+  static std::atomic<uint64_t> shadow_distance_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const float shadow_distance = rex::OnceValue<float>(shadow_distance_once_, [&] { return float(REXCVAR_GET(fnxf_xiii_2_shadow_distance)); });
   const float own = shadow_distance > 0.0f && g_slow.load(std::memory_order_relaxed) ? shadow_distance : 0.0f;
   const float skip = std::bit_cast<float>(g_cut.load(std::memory_order_relaxed));
   if (!shadow_query || (own == 0.0f && skip == 0.0f) ||
@@ -670,7 +687,8 @@ extern "C" bool FnxfXiii2SkipNodeDraw(const unsigned char *base, unsigned node) 
   if (cut == 0.0f || node < 0x10000u || node >= 0xE0000000u ||
       g_fnxf_xiii_2_draw_skip_ab_off.load(std::memory_order_relaxed) || g_loop.load(std::memory_order_relaxed) != 0)
     return false;  // (only the frame's first loop, the main scene's: the camera is its)
-  static const bool statics = REXCVAR_GET(fnxf_xiii_2_draw_skip_static);
+  static std::atomic<int8_t> statics_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool statics = rex::OnceFlag(statics_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_draw_skip_static)); });
   bool placed = false;
   const float d = NodeDistance(base, node, &placed);
   if (d < 0.0f || d <= cut || (!placed && !statics))
@@ -697,7 +715,8 @@ extern "C" REX_FUNC(sub_82969DE0) {
     return;
   // fnxf_xiii_2_half_rate_dump: the parts of the level's pieces (224 bytes each at [node + 512], [node + 508] of them),
   // as floats, to find where a part keeps its bounds
-  static const bool dump_parts = REXCVAR_GET(fnxf_xiii_2_half_rate_dump);
+  static std::atomic<int8_t> dump_parts_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool dump_parts = rex::OnceFlag(dump_parts_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_half_rate_dump)); });
   if (dump_parts && rex::latency::SwapCount() > 4000) {
     static std::atomic<uint32_t> lock{0};
     static uint32_t seen[24], count = 0;
@@ -752,7 +771,8 @@ extern "C" REX_FUNC(sub_82985088) {
 
 // sub_82985698(scene, node): the draw loop moves to another node's items: the node is drawn in this frame.
 extern "C" REX_FUNC(sub_82985698) {
-  static const int configured = REXCVAR_GET(fnxf_xiii_2_half_rate_objects);
+  static std::atomic<uint64_t> configured_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const int configured = rex::OnceValue<int>(configured_once_, [&] { return REXCVAR_GET(fnxf_xiii_2_half_rate_objects); });
   if (configured == 1 || configured >= 3 || REXCVAR_GET(fnxf_xiii_2_half_rate_dump)) {
     const uint32_t node = ctx.r4.u32;
     if (node >= 0x10000u)
@@ -761,7 +781,8 @@ extern "C" REX_FUNC(sub_82985698) {
   }
   // fnxf_xiii_2_half_rate_dump: the first words of some nodes at the origin (the level's pieces) and of some with a place,
   // as floats, to find where a node keeps its bounds
-  static const bool dump_nodes = REXCVAR_GET(fnxf_xiii_2_half_rate_dump);
+  static std::atomic<int8_t> dump_nodes_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool dump_nodes = rex::OnceFlag(dump_nodes_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_half_rate_dump)); });
   if (dump_nodes && g_loop.load(std::memory_order_relaxed) == 0 && rex::latency::SwapCount() > 4000) {
     static uint32_t seen[40], count = 0, placed = 0;
     const uint32_t node = ctx.r4.u32;
@@ -807,7 +828,8 @@ extern "C" REX_FUNC(sub_82985698) {
 extern "C" REX_FUNC(sub_82985780) {
   static const bool log = REXCVAR_GET(log_diagnostics) &&
                           (REXCVAR_GET(fnxf_xiii_2_half_rate_objects) != 0 || REXCVAR_GET(fnxf_xiii_2_half_rate_physics));
-  static const bool dump = REXCVAR_GET(fnxf_xiii_2_half_rate_dump);
+  static std::atomic<int8_t> dump_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool dump = rex::OnceFlag(dump_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_half_rate_dump)); });
   static uint64_t last_frame = 0, loops = 0, dumps = 0;
   const uint32_t scene = ctx.r3.u32;
   const uint64_t frame = rex::latency::SwapCount();
@@ -816,7 +838,8 @@ extern "C" REX_FUNC(sub_82985780) {
   static uint32_t loop_in_frame = 0;
   loop_in_frame = first_loop ? 0 : loop_in_frame + 1;
   g_loop.store(loop_in_frame, std::memory_order_relaxed);
-  static const bool diag_loops = REXCVAR_GET(fnxf_xiii_2_diag_loops);
+  static std::atomic<int8_t> diag_loops_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool diag_loops = rex::OnceFlag(diag_loops_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_diag_loops)); });
   g_diag_loops = diag_loops;
   if (diag_loops) {
     static uint64_t frames = 0;

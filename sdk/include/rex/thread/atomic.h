@@ -41,7 +41,8 @@ void atomic_store_release(int32_t new_value, volatile int32_t* value);
 // and no trailing barrier, where the legacy __sync builtins end with `dmb ish` (GCC PR 65697).
 namespace detail {
 [[gnu::always_inline]] inline void LegacyBarrier() {
-#if defined(__aarch64__)
+// fnxf_xiii_2 (2026-12-28, from FNXF XIII): the run-time test only with REX_ATOMIC_LEGACY_BARRIER_SWITCH (nothing sets the byte).
+#if defined(__aarch64__) && defined(REX_ATOMIC_LEGACY_BARRIER_SWITCH)
   if (g_rex_atomic_legacy_barrier) [[unlikely]] {
     __asm__ __volatile__("dmb ish" ::: "memory");
   }

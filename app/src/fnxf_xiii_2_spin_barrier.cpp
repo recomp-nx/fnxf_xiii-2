@@ -168,7 +168,8 @@ REX_HOOK_RAW(sub_828B8310) {
 
 // fnxf_xiii_2 (2026-11-10): REX_SPIN_YIELD() (tools/spin_yields.py): the head of a listed guest polling loop gives its
 // core to any other thread before it reads again (app/spin_yields.txt: the vfx-qix-effect workers' waits on their
-// barrier inside sub_828BADA0 held the cores the main and render threads needed: the title screen at 17-18 fps).
+// barrier inside sub_828BADA0 held the cores the main and render threads needed: the title screen at 17-18 fps; those
+// sleep now, below).
 extern "C" void RexSpinYield() {
 #ifdef __SWITCH__
   svcSleepThread(-2);  // YieldType_ToAnyThread
@@ -176,3 +177,11 @@ extern "C" void RexSpinYield() {
   std::this_thread::yield();
 #endif
 }
+
+// fnxf_xiii_2 (2026-12-31, from fnxf_xiii_lr): tools/spin_waits.py puts the first at the head of the loops of app/spin_waits.txt (the same workers' waits for
+// the count inside sub_828BADA0), the second after sub_828BADA0's own stores to such a word. The thread sleeps until the word is not 0; the 1 ms
+// time-out of WaitWhile covers any other writer.
+extern "C" void RexWaitWhileZero(uint8_t *base, uint32_t ea) {
+  WaitWhile(At(base, ea), [](uint32_t v) { return v == 0; });
+}
+extern "C" void RexWakeAddress(uint8_t *base, uint32_t ea) { Wake(At(base, ea)); }

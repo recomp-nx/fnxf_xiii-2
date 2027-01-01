@@ -9,6 +9,8 @@
 // is still drawn at 1024x576 (the upscale draw's c0 in the log's [upscale] line stays 1024 x 576), the render size is
 // taken from elsewhere.
 #include <rex/cvar.h>
+#include <atomic>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include <rex/hook.h>
 #include <rex/logging.h>
 
@@ -200,7 +202,8 @@ REX_EXTERN(__imp__sub_82AFD338);
 REX_EXTERN(__imp__sub_82892A78);
 
 extern "C" REX_FUNC(sub_82AFD338) {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_diag_targets);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_diag_targets)); });
   const uint32_t list = ctx.r4.u32, w = ctx.r5.u32, h = ctx.r6.u32, fmt = ctx.r7.u32, ms = ctx.r8.u32;
   const uint32_t lr = uint32_t(ctx.lr);
   __imp__sub_82AFD338(ctx, base);
@@ -278,7 +281,8 @@ extern "C" REX_FUNC(sub_82AFD338) {
 }
 
 extern "C" REX_FUNC(sub_82892A78) {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_diag_targets);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_diag_targets)); });
   const uint32_t r4 = ctx.r4.u32, w = ctx.r5.u32, h = ctx.r6.u32, r7 = ctx.r7.u32, r8 = ctx.r8.u32, r9 = ctx.r9.u32,
                  r10 = ctx.r10.u32, out = ctx.r3.u32;
   const uint32_t lr = uint32_t(ctx.lr);

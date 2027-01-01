@@ -14,6 +14,7 @@
 // function for real and the native loop on copies of the same state and input; a "[biquad]" line counts calls,
 // samples and words that differ. It must say 0.
 #include "fnxf_xiii_2_native_biquad.h"
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -50,8 +51,10 @@ std::atomic<bool> g_said{false};
 }  // namespace
 
 extern "C" REX_FUNC(sub_82A34BB0) {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_native_biquad);
-  static const bool verify = REXCVAR_GET(fnxf_xiii_2_native_biquad_verify);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_biquad)); });
+  static std::atomic<int8_t> verify_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool verify = rex::OnceFlag(verify_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_biquad_verify)); });
   if (!on && !verify) {
     __imp__sub_82A34BB0(ctx, base);
     return;
@@ -69,7 +72,8 @@ extern "C" REX_FUNC(sub_82A34BB0) {
                                                          : "native filter (fnxf_xiii_2_native_biquad)",
                 call.channels, call.frames);
   if (!verify) {
-    static const bool fast = REXCVAR_GET(fnxf_xiii_2_native_biquad_fast);
+    static std::atomic<int8_t> fast_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+    const bool fast = rex::OnceFlag(fast_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_biquad_fast)); });
     Run(ctx, base, call, sub_82B89340, sub_82B893B8, fast);
     return;
   }

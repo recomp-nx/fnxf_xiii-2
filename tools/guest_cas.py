@@ -15,8 +15,11 @@ sequentially consistent ordering: the same loop with acquire/release exclusives 
 barrier. That is still stronger than what the PowerPC code had.
 
   - REX_GUEST_CAS_LEGACY defined: the old builtin (build-time off switch).
-  - On AArch64 the byte g_rex_atomic_legacy_barrier (defined by the runtime, sdk/src/core/atomic_posix.cpp; the app
-    sets it from its key) puts the `dmb ish` back at run time: the A/B on the console without a second build.
+  - On AArch64 the byte g_rex_atomic_legacy_barrier (defined by the runtime, sdk/src/core/atomic_posix.cpp) puts the
+    `dmb ish` back at run time, only in a build with REX_ATOMIC_LEGACY_BARRIER_SWITCH (CMake
+    FNXF_XIII_2_ATOMIC_LEGACY_BARRIER_SWITCH). fnxf_xiii_2 (2026-12-28, from FNXF XIII, there 2026-12-23, from FNXF XIII-LR's of 2026-12-20, mf2_nx's, the user: "cas barrier - ok"): nothing sets
+    the byte, so by default the test is not compiled at all (it was a load and a branch at every compare-and-swap).
+    A pch with the earlier block (OLD_MACROS) gets this one in its place.
   - On x86 both forms are `lock cmpxchg`: the PC build tests the rewritten expression, not the barrier.
 
   python tools/guest_cas.py --gen app/generated/default [--check] [--undo]
@@ -30,7 +33,7 @@ import sys
 OLD = '__sync_bool_compare_and_swap('
 NEW = 'REX_GUEST_CAS('
 MARKER = '// rexglue ports: guest compare-and-swap without the trailing barrier (tools/guest_cas.py)'
-MACROS = MARKER + '''
+OLD_MACROS = MARKER + '''
 #ifndef REX_GUEST_CAS
 #if defined(REX_GUEST_CAS_LEGACY)
 #define REX_GUEST_CAS(p, e, d) __sync_bool_compare_and_swap((p), (e), (d))
@@ -44,6 +47,28 @@ template <typename T, typename E, typename D>
   const bool swapped = __atomic_compare_exchange_n(p, &expected, static_cast<T>(d), false, __ATOMIC_SEQ_CST,
                                                    __ATOMIC_SEQ_CST);
 #if defined(__aarch64__)
+  if (__builtin_expect(g_rex_atomic_legacy_barrier, 0)) __asm__ __volatile__("dmb ish" ::: "memory");
+#endif
+  return swapped;
+}
+#define REX_GUEST_CAS(p, e, d) RexGuestCas((p), (e), (d))
+#endif
+#endif
+'''
+MACROS = MARKER + '''
+#ifndef REX_GUEST_CAS
+#if defined(REX_GUEST_CAS_LEGACY)
+#define REX_GUEST_CAS(p, e, d) __sync_bool_compare_and_swap((p), (e), (d))
+#else
+#if defined(__aarch64__) && defined(REX_ATOMIC_LEGACY_BARRIER_SWITCH)
+extern "C" unsigned char g_rex_atomic_legacy_barrier;
+#endif
+template <typename T, typename E, typename D>
+[[gnu::always_inline]] static inline bool RexGuestCas(T* p, E e, D d) noexcept {
+  T expected = static_cast<T>(e);
+  const bool swapped = __atomic_compare_exchange_n(p, &expected, static_cast<T>(d), false, __ATOMIC_SEQ_CST,
+                                                   __ATOMIC_SEQ_CST);
+#if defined(__aarch64__) && defined(REX_ATOMIC_LEGACY_BARRIER_SWITCH)
   if (__builtin_expect(g_rex_atomic_legacy_barrier, 0)) __asm__ __volatile__("dmb ish" ::: "memory");
 #endif
   return swapped;
@@ -89,6 +114,9 @@ def main():
     if OLD_LINE in text and not a.check:
         text = text.replace(OLD_LINE, MACROS.split('\n')[[i for i, l in enumerate(MACROS.split('\n'))
                                                            if 'g_rex_atomic_legacy_barrier, 0' in l][0]])
+        open(pch, 'w', encoding='utf-8', newline='\n').write(text)
+    if OLD_MACROS in text and not a.check:      # fnxf_xiii_2 (2026-12-28, from FNXF XIII, there 2026-12-23, from FNXF XIII-LR's of 2026-12-20, mf2_nx's): the earlier block, with the run-time test
+        text = text.replace(OLD_MACROS, MACROS)
         open(pch, 'w', encoding='utf-8', newline='\n').write(text)
     if not a.undo and MARKER not in text:
         anchor = '#define REX_LOAD_U8(x)'

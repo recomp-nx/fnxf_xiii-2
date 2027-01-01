@@ -21,6 +21,7 @@
 // 360 GPU's sums would give them (every other word 0). GetData itself is the game's: it is only preceded by that check,
 // so its fence check, its S_FALSE and its result are its own.
 #include <rex/cvar.h>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include <rex/hook.h>
 #include <rex/logging.h>
 
@@ -84,7 +85,8 @@ uint32_t g_next = 0;
 std::atomic<uint32_t> g_diag_lines{0};
 
 bool On() {
-  static const bool on = REXCVAR_GET(fnxf_xiii_2_occlusion_queries);
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_occlusion_queries)); });
   return on && ::fnxf_xiii_2::renut_gpu::Active();
 }
 

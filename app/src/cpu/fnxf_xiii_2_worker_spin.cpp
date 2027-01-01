@@ -20,6 +20,7 @@
 // never left signalled (a wake-up nobody asked for would read level -1 and leave the loop). With 0 the loop is the
 // game's, statement for statement.
 #include <rex/cvar.h>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/ppc/func.h>
@@ -56,13 +57,15 @@ int SpinUs() {
   const int ab = g_fnxf_xiii_2_worker_spin_ab_us.load(std::memory_order_relaxed);
   if (ab >= 0)
     return ab;
-  static const int us = REXCVAR_GET(fnxf_xiii_2_worker_spin_us);
+  static std::atomic<uint64_t> us_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const int us = rex::OnceValue<int>(us_once_, [&] { return REXCVAR_GET(fnxf_xiii_2_worker_spin_us); });
   return us;
 }
 }  // namespace
 
 extern "C" REX_FUNC(sub_82886700) {
-  static const bool native = REXCVAR_GET(fnxf_xiii_2_native_worker_loop);
+  static std::atomic<int8_t> native_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool native = rex::OnceFlag(native_once_, [&] { return bool(REXCVAR_GET(fnxf_xiii_2_native_worker_loop)); });
   if (!native) {
     __imp__sub_82886700(ctx, base);
     return;

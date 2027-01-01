@@ -130,12 +130,6 @@ std::vector<FileInfo> ListFiles(const std::filesystem::path& path);
 // entry on its own (a stat: four requests), ~1.4 ms an entry: a save folder of 129 files took ~185 ms to mount.
 std::vector<FileInfo> ListFilesQuick(const std::filesystem::path& path);
 
-#if REX_PLATFORM_ANDROID
-void AndroidInitialize();
-void AndroidShutdown();
-bool IsAndroidContentUri(const std::string_view source);
-int OpenAndroidContentFileDescriptor(const std::string_view uri, const char* mode);
-#endif  // REX_PLATFORM_ANDROID
 
 }  // namespace filesystem
 }  // namespace rex

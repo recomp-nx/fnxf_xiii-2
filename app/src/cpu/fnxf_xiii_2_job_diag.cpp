@@ -32,8 +32,12 @@
 #include <vector>
 
 #if defined(__SWITCH__)
+#include <switch.h>
+
 #include "profiler/switch_cpu_profiler.h"
 #endif
+#include "fnxf_xiii_2_pch.h"
+#include "fnxf_xiii_2_native_jobs.h"
 
 REXCVAR_DEFINE_BOOL(fnxf_xiii_2_diag_jobs, false, "fnxf_xiii_2",
                     "Diagnostic: the job system's jobs (sub_82886250 takes): who runs them (the main thread or the "
@@ -192,9 +196,20 @@ bool On() {
 
 }  // namespace
 
+// fnxf_xiii_2 (2026-12-31, from fnxf_xiii_lr): several jobs a take (fnxf_xiii_2_native_jobs.h).
+static void TakeJob(PPCContext &ctx, uint8_t *base) {
+#if defined(__SWITCH__) && defined(REX_SPLIT)
+  if (rex::split::Second(base)) [[unlikely]] {  // (the drawing thread takes none, the main thread gives it its jobs)
+    __imp__sub_82886250(ctx, base);
+    return;
+  }
+#endif
+  ctx.r3.u64 = fnxf_xiii_2::native_jobs::Take(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.s32);
+}
+
 extern "C" REX_FUNC(sub_82886250) {
   if (!On()) {
-    __imp__sub_82886250(ctx, base);
+    TakeJob(ctx, base);
     return;
   }
   ThreadRow &row = Row();
@@ -219,7 +234,7 @@ extern "C" REX_FUNC(sub_82886250) {
     }
     t.job_start = 0;
   }
-  __imp__sub_82886250(ctx, base);
+  TakeJob(ctx, base);
   const int64_t t1 = NowNs();
   row.takes.fetch_add(1, std::memory_order_relaxed);
   row.take_ns.fetch_add(uint64_t(t1 - t0), std::memory_order_relaxed);

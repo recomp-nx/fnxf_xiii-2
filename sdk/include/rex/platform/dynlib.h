@@ -60,12 +60,6 @@ inline constexpr const char* kVulkanLoader = "";
 inline constexpr const char* kRenderDoc = "";
 inline constexpr const char* kSpirvToolsSdkPath = "";
 
-#elif REX_PLATFORM_ANDROID
-
-inline constexpr const char* kVulkanLoader = "libvulkan.so";
-inline constexpr const char* kRenderDoc = "libVkLayer_GLES_RenderDoc.so";
-inline constexpr const char* kSpirvToolsSdkPath = "bin/libSPIRV-Tools-shared.so";
-
 #elif REX_PLATFORM_LINUX
 
 inline constexpr const char* kVulkanLoader = "libvulkan.so.1";

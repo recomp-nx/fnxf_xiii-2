@@ -1,6 +1,8 @@
 // fnxf_xiii_2 (2026-10-17): see fnxf_xiii_2_renut_tuning.h.
 #include "renut_engine/gpu/render/dynamic_resolution.h"  // fnxf_xiii_2 (2026-11-19): DrsDumpDue
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include "renut_engine/gpu/backend/render_thread.h"
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 #include "renut_engine/gpu/backend/video.h"
 #include <rex/frame_latency.h>
 #include "renut_engine/display_sync.h"
@@ -35,7 +37,14 @@
 #endif
 
 #include <rex/cvar.h>
+#include "renut_engine/gpu/log.h"
 REXCVAR_DECLARE(bool, log_diagnostics);  // fnxf_xiii_2 (2026-10-24): sdk/src/system/xobject.cpp
+// fnxf_xiii_2 (2026-12-28): one flag each (gpu/log.h)
+REXCVAR_DEFINE_BOOL(log_renut_gpu, false, "Logging", "The [renut_gpu] info lines of the log (warnings and errors are always there)");
+REXCVAR_DEFINE_BOOL(log_flash, false, "Logging", "The [flash] lines: textures whose memory held something else");
+REXCVAR_DEFINE_BOOL(log_saltynx, false, "Logging", "The [saltynx] depth sizes lines: what the shown resolution was taken from");
+REXCVAR_DEFINE_BOOL(log_deko3d, false, "Logging", "The [deko3d] lines: the back end's messages (deko3d.log has them always)");
+REXCVAR_DEFINE_BOOL(log_drs, false, "Logging", "The [drs] lines: frames a second and dynamic resolution, every 10 s and at each change");
 #include <rex/filesystem.h>
 #include <rex/logging.h>
 
@@ -1015,13 +1024,13 @@ void StatsGameFrame() {
     uint64_t d[6];
     for (int i = 0; i < 6; ++i)
       d[i] = g_header_differ[i].exchange(0, std::memory_order_relaxed);
-    REXLOG_INFO("[flash] header vs device (same data): {} binds with other fields; by dword: 0 (signs, pitch, tiling) "
+    if (FNXF_LOG_ON(log_flash)) REXLOG_INFO("[flash] header vs device (same data): {} binds with other fields; by dword: 0 (signs, pitch, tiling) "
                 "{}, 3 (swizzle, number format, exponent) {}, 4 (mip levels) {}, 5 (mips) {}, 1/2 {}", binds, d[0], d[3],
                 d[4], d[5], d[1] + d[2]);
   }
   if (const uint64_t binds = g_device_swizzle[0].exchange(0, std::memory_order_relaxed)) {
     const uint64_t frames = g_device_swizzle[1].exchange(0, std::memory_order_relaxed);
-    REXLOG_INFO("[flash] device swizzle: {} binds in {} frames whose texture header's swizzle differed from the "
+    if (FNXF_LOG_ON(log_flash)) REXLOG_INFO("[flash] device swizzle: {} binds in {} frames whose texture header's swizzle differed from the "
                 "device's; sampled through the {}'s (fnxf_xiii_2_renut_device_swizzle)", binds, frames,
                 DeviceSwizzleOn() ? "device" : "header");
   }
@@ -1695,7 +1704,7 @@ std::filesystem::path ShaderDataPath(const std::string &path) {
     // The files earlier versions wrote next to the executable (each name and what it derives: .idx, .dat, .end, .gen,
     // .fast). Moved only where the folder has none of that name, so a newer file is never replaced.
     static constexpr const char *kPrefixes[] = {"fnxf_xiii_2_shaders",  "fnxf_xiii_2_shader_containers", "deko3d_shaders",
-                                                "fnxf_xiii_2_variants", "pipeline_list",            "renut_shaders"};
+                                                "fnxf_xiii_2_variants", "renut_shaders"};
     for (std::filesystem::directory_iterator it(exe, ec), end; !ec && it != end; it.increment(ec)) {
       if (!it->is_regular_file(ec))
         continue;
@@ -1723,7 +1732,8 @@ void CountSharedConstants(bool reused) {
 
 bool UploadCached() {
 #if REX_PLATFORM_SWITCH
-  static const bool on = EnhancementActive(EnhancementGroup::kCpu, REXCVAR_GET(fnxf_xiii_2_renut_upload_cached));
+  static std::atomic<int8_t> on_once_{-1};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const bool on = rex::OnceFlag(on_once_, [&] { return bool(EnhancementActive(EnhancementGroup::kCpu, REXCVAR_GET(fnxf_xiii_2_renut_upload_cached))); });
   return on;
 #else
   return false;

@@ -34,6 +34,8 @@ REXCVAR_DECLARE(bool, fnxf_xiii_2_diag_log);  // fnxf_xiii_2 (2026-11-10): textu
 
 #include "renut_engine/gpu/guest/command_buffers.h"
 #include "renut_engine/gpu/d3d/d3d.h"
+#include <rex/system/thread_state.h>
+#include <rex/system/xmemory.h>
 #include "renut_engine/gpu/d3d/d3d_native.h"
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
@@ -312,6 +314,10 @@ void D3DDevice_ClearF_hook(u32 device, u32 flags, u32 rect_va, u32 color_va, dou
   if (color_va)
     ReadVector4(color_va, color);
   Clear(device, flags, has_rect ? &rect : nullptr, color, float(z), stencil, false);
+  // fnxf_xiii_2 (2026-12-30, from mf2_nx): the original only writes packets nobody runs and marks for more of them (looked at on the console: of the device
+  // the write pointer, the marks 10 to 27 the next draw clears and two counters of its own change, 4,000 calls).
+  if (!IsRecordingCommandBuffer(device))
+    return;
   // fnxf_xiii_2: the game's ClearF for the device work (its packets go to the ring sink).
   rex::ppc::GuestToHostFunction<void>(__imp__sub_8286BB18, device, flags, rect_va, color_va, z, 0u, stencil);
 }
@@ -379,6 +385,21 @@ void D3DDevice_Resolve_hook(u32 device, u32 flags, u32 rect_va, u32 dest_texture
   }
   Resolve(device, flags, has_rect ? &rect : nullptr, dest_texture, dest_x, dest_y, dest_level,
           dest_slice, color_va, float(clear_z), clear_stencil, parameters);
+  // fnxf_xiii_2 (2026-12-30, from mf2_nx): of the original's work only this is anyone's: the destination gets the number of the fence to come (the game's Lock
+  // of it waits for that). The rest are packets nobody runs (looked at on the console: 160,000 resolves, both words this number every time).
+  if (!IsRecordingCommandBuffer(device)) {
+    if (const u32 tag = u32(*GuestPtr<const be_u32>(device + d3d::kDeviceOffsetFenceTag)))
+      if (auto *header = GuestPtr<be_u32>(dest_texture)) {
+        header[2] = tag;  // Fence
+        header[3] = tag;  // ReadFence
+        rex::memory::MarkStoreCards(dest_texture + 8, 8);
+#if defined(REX_SPLIT)
+        if (auto *const state = rex::runtime::ThreadState::Get(); state && state->window)  // the drawing thread: into its copy too (rex/ppc/split.h)
+          std::memcpy(state->window + dest_texture + 8, header + 2, 8);
+#endif
+        return;
+      }
+  }
   // fnxf_xiii_2: the game's Resolve for the device work.
   rex::ppc::GuestToHostFunction<void>(__imp__sub_8286A988, device, flags, rect_va, dest_texture, point_va,
                                       dest_level, dest_slice, color_va, clear_z, 0u, clear_stencil, parameters);

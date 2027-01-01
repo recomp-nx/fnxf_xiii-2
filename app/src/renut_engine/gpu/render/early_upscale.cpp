@@ -5,6 +5,8 @@
 // the post-processing and the UI draw at the output's size (their targets promoted). The scene's resolves are already
 // single-sampled (MSAA's too), so the pass reads them, not the scene's target. Switch only (the GLSL host shaders).
 #include "renut_engine/gpu/render/early_upscale.h"
+#include <atomic>
+#include <rex/once.h>  // fnxf_xiii_2 (2026-12-28, from mf2_nx)
 
 #include <algorithm>
 #include <memory>
@@ -19,6 +21,7 @@
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/render/textures.h"
 
+REXCVAR_DECLARE(bool, fnxf_xiii_2_fsr1_half);  // render/fsr1.cpp
 REXCVAR_DEFINE_INT32(fnxf_xiii_2_early_upscale_filter, 0, "Game/Renut",
                      "Diagnostic (2026-11-10): the early upscale's filter (fnxf_xiii_2_early_upscale): 0 Lanczos-2, 1 bilinear, "
                      "2 nearest texel")
@@ -27,6 +30,7 @@ REXCVAR_DEFINE_INT32(fnxf_xiii_2_early_upscale_filter, 0, "Game/Renut",
 #if defined(PLUME_DEKO3D)
 
 #include "host_shaders/early_easu_ps.deko3d.h"
+#include "host_shaders/early_easu_h_ps.deko3d.h"  // fnxf_xiii_2 (2026-12-31, fnxf_xiii_2_fsr1_half)
 #include "host_shaders/early_upscale_ps.deko3d.h"
 #include "host_shaders/fullscreen_vs.deko3d.h"
 
@@ -47,7 +51,9 @@ plume::RenderPipeline *PipelineFor(VideoState &s, plume::RenderFormat format, bo
   if (!u.vs) {
     u.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(fullscreen_vs), "fullscreen_vs");
     u.ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(early_upscale_ps), "early_upscale_ps");
-    u.easu_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(early_easu_ps), "early_easu_ps");
+    u.easu_ps = REXCVAR_GET(fnxf_xiii_2_fsr1_half)  // fnxf_xiii_2 (2026-12-31): render/fsr1.cpp
+                    ? CreateHostShader(s.device.get(), RENUT_HOST_SHADER(early_easu_h_ps), "early_easu_h_ps")
+                    : CreateHostShader(s.device.get(), RENUT_HOST_SHADER(early_easu_ps), "early_easu_ps");
     if (!u.vs || !u.ps) {
       u.failed = true;
       RGPU_WARN("[upscale] the early upscale's shaders could not be made: the frame is scaled up at the scan-out");
@@ -95,7 +101,8 @@ bool EarlyUpscaleLocked(HostTexture *src, uint32_t src_w, uint32_t src_h, HostTe
     return false;
   State().command_list->setFramebuffer(nullptr);  // as before: no target bound while the source changes layout
   TransitionTextureLocked(src, plume::RenderTextureLayout::SHADER_READ);
-  static const float filter = float(REXCVAR_GET(fnxf_xiii_2_early_upscale_filter));
+  static std::atomic<uint64_t> filter_once_{0};  // fnxf_xiii_2 (2026-12-28, from mf2_nx): rex/once.h, no guard
+  const float filter = rex::OnceValue<float>(filter_once_, [&] { return float(REXCVAR_GET(fnxf_xiii_2_early_upscale_filter)); });
   return ScaleLocked(src->slot, src->alloc_width, src->alloc_height, src_w, src_h, dst, dst_w, dst_h, easu, filter,
                      "the scene's resolve upscaled before the post-processing");
 }

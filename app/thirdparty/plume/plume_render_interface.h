@@ -111,6 +111,7 @@ namespace plume {
     };
 
     struct RenderPipeline {
+        uint32_t usedFrame = 0;  // fnxf_xiii_2 (2026-12-31): the frame it was last bound in (render/pipeline.cpp)
         virtual ~RenderPipeline() { }
         virtual void setName(const std::string &name) = 0;
         virtual RenderPipelineProgram getProgram(const std::string &name) const = 0;

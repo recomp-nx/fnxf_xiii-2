@@ -741,12 +741,12 @@ std::atomic<size_t> g_untrack_min{kBigBlock};
 std::atomic<bool> g_small_on{false};
 size_t g_live_count = 0;
 std::atomic<bool> g_small_overflow{false};
-std::atomic_flag g_sites_lock = ATOMIC_FLAG_INIT;
+constinit Mutex g_sites_mutex{};  // (waited for in the kernel, which lifts its owner: a spinning audio thread kept the report off their core for good)
 thread_local bool t_tracking = false;
 
 struct SitesLock {
-  SitesLock() { while (g_sites_lock.test_and_set(std::memory_order_acquire)) {} }
-  ~SitesLock() { g_sites_lock.clear(std::memory_order_release); }
+  SitesLock() { mutexLock(&g_sites_mutex); }
+  ~SitesLock() { mutexUnlock(&g_sites_mutex); }
 };
 
 struct Walk { uintptr_t frames[kFrames + kSkipFrames]; unsigned n; };

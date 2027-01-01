@@ -47,12 +47,17 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 # first run's name here.
 INLINE_RESTORE = 'inline_leaves.py --restore'
 DRAW_SKIP_RESTORE = 'draw_skip.py --restore'  # fnxf_xiii_2 (2026-11-19): its lines out before the passes that read the code
-PASSES = [DRAW_SKIP_RESTORE, INLINE_RESTORE,
+PASSES = ['split_stores.py --restore',  # fnxf_xiii_2 (2026-12-31): its forms out first, as the late passes' below
+          DRAW_SKIP_RESTORE, INLINE_RESTORE,
+          # fnxf_xiii_2 (2026-12-28, from FNXF XIII): the late passes' forms out first: the others see the generator's statements
+          'interlocked.py --restore', 'byte_loops.py --restore', 'vec_unaligned_loads.py --restore',
           'dead_lr_stores.py --restore',  # fnxf_xiii_2 (2026-12-19, from mf2_nx): the other passes see the generator's return-address stores
+          'prefetch_ahead.py --restore',  # fnxf_xiii_2 (2026-12-23, from FNXF XIII-LR): no other pass sees the prefetch statements (put in last)
           'vec_byteswap.py', 'vperm_one_source.py',
           'ro_constants.py',  # fnxf_xiii_2 (2026-11-18, C-1): loads from the image's read-only data folded (main module only)
           'float_loads.py', 'vsel_neon.py', 'vec_neon_forms.py',
           'spin_yields.py',  # fnxf_xiii_2 (2026-11-10): app/spin_yields.txt (before the loop passes, which it reads)
+          'spin_waits.py',  # fnxf_xiii_2 (2026-12-31, from fnxf_xiii_lr): app/spin_waits.txt (the vfx-qix-effect workers' waits)
           # fnxf_xiii_2 (2026-11-18): the
           # CPU rounds of sa2/sasrt/marathon, each idempotent.
           'guest_cas.py', 'msr_fences.py',
@@ -69,8 +74,18 @@ PASSES = [DRAW_SKIP_RESTORE, INLINE_RESTORE,
           # the locals, before inline_leaves' copies: the calls it reasons about are the __imp__ ones)
           'dead_lr_stores.py',
           'inline_leaves.py', 'store_cards.py', 'inline_memcalls.py',
-          'rw_log_pch.py',
-          'draw_skip.py']  # fnxf_xiii_2 (2026-11-19): the draw loop's skip check (main module only), last  # fnxf_xiii_2 (2026-11-18): the read / write logging block in the pch (nothing without REX_RW_LOG)
+          # fnxf_xiii_2 (2026-12-28, from FNXF XIII): unaligned vector loads (lvlx / lvrx / vor) as one load, the compiler's
+          # inlined byte loops (strcmp, strlen, memcmp, copies) eight bytes at a time, the interlocked loops (lwarx; addi;
+          # stwcx.) as one exclusive pair. RENUT_VEC_UNALIGNED=0, FNXF_XIII_2_BYTE_LOOPS=0, FNXF_XIII_2_INTERLOCKED=0 in the
+          # environment leave them out.
+          'vec_unaligned_loads.py', 'byte_loops.py', 'interlocked.py',
+          'rw_log_pch.py',  # fnxf_xiii_2 (2026-11-18): the read / write logging block in the pch (nothing without REX_RW_LOG)
+          'split_stores.py',  # fnxf_xiii_2 (2026-12-31, from fnxf_xiii_lr): the state's record and the split (rex/ppc/split.h)
+          'draw_skip.py',  # fnxf_xiii_2 (2026-11-19): the draw loop's skip check (main module only)
+          # fnxf_xiii_2 (2026-12-23, from FNXF XIII-LR): the prefetch rules of app/config/prefetch_ahead.txt at their guest loads;
+          # last, on the statements as the build compiles them. FNXF_XIII_2_PREFETCH_AHEAD=0 in the environment leaves them
+          # out (CMake FNXF_XIII_2_PREFETCH_AHEAD OFF compiles them to nothing).
+          'prefetch_ahead.py']
 # fnxf_xiii_2 (2026-11-18): passes that take their paths as arguments instead of --gen (the pch, or the folder).
 # fnxf_xiii_2 (2026-11-18): the image the main module's code was generated from: the disc's default.xex with the title
 # update applied (0xF50000 bytes; the unpatched one, 0xF10000, is refused by ro_constants.py). Without the file the
@@ -143,10 +158,58 @@ def tree_state(gen):
 
 def scripts_hash():
     h = hashlib.sha256()
-    for name in sorted(PASSES + [os.path.basename(__file__)]):
+    for name in sorted(PASSES + [os.path.basename(__file__), 'guest_values.py']):
         with open(os.path.join(TOOLS, name.split()[0]), 'rb') as f:
             h.update(name.encode() + b'\0' + f.read())
+    # fnxf_xiii_2 (2026-12-23): the prefetch rules and their switch (a changed rule runs the passes again)
+    rules = os.path.join(os.path.dirname(TOOLS), 'app', 'config', 'prefetch_ahead.txt')
+    if os.path.isfile(rules):
+        with open(rules, 'rb') as f:
+            h.update(f.read())
+    h.update(b'prefetch_ahead_off' if os.environ.get('FNXF_XIII_2_PREFETCH_AHEAD', '1') == '0' else b'')
+    # fnxf_xiii_2 (2026-12-28): the passes' environment switches (only a value other than the default)
+    for name, default in (('RENUT_VEC_UNALIGNED', '1'), ('RENUT_VEC_SPLAT_LOAD', '1'), ('RENUT_BYTE_LOOPS', '1'),
+                          ('FNXF_XIII_2_BYTE_LOOPS', '1'), ('RENUT_INTERLOCKED', '1'), ('FNXF_XIII_2_INTERLOCKED', '1')):
+        value = os.environ.get(name, default)
+        if value != default:
+            h.update(('%s=%s' % (name, value)).encode())
     return h.hexdigest()
+
+
+def tree_snapshot(gen):
+    """fnxf_xiii_2 (2026-12-28, from mf2_nx's of 2026-12-14): every generated .cpp / .h file's content hash and times,
+    taken before the passes."""
+    snap = {}
+    with os.scandir(gen) as it:
+        for e in it:
+            if e.is_file() and e.name.endswith(('.cpp', '.h')):
+                st = e.stat()
+                with open(e.path, 'rb') as f:
+                    snap[e.path] = (hashlib.sha256(f.read()).digest(), st.st_atime_ns, st.st_mtime_ns)
+    return snap
+
+
+def give_times_back(snap):
+    """fnxf_xiii_2 (2026-12-28, from mf2_nx's of 2026-12-14): a file the passes left with the content it had before them
+    gets its old times back. inline_leaves.py (--restore at the start, its copies again at the end), edge_census.py,
+    the late steps' --restore and others write a file twice to the same content: the new time alone made the Switch build
+    compile all of the game's code after any change of the hooked set (in mf2_nx 252 of 252 files, about 30 minutes,
+    for some 13 files really changed). A file with its old content and old time is the file the last build compiled;
+    any other keeps its new time."""
+    kept = 0
+    for path, (digest, atime, mtime) in snap.items():
+        try:
+            st = os.stat(path)
+            if st.st_mtime_ns == mtime:
+                continue
+            with open(path, 'rb') as f:
+                if hashlib.sha256(f.read()).digest() != digest:
+                    continue
+            os.utime(path, ns=(atime, mtime))
+            kept += 1
+        except OSError:
+            continue
+    return kept
 
 
 def main():
@@ -178,13 +241,16 @@ def main():
         print('post_codegen_switch: no %s (the code generator writes it when REXGLUE_DUMP_IMAGE names it, as '
               'build_switch.py does): ro_constants.py, ro_constants_cfg.py, leaf_dead_stores.py and dead_ctx_defs.py '
               'are skipped' % RO_IMAGE, flush=True)
+    snap = tree_snapshot(a.gen)  # fnxf_xiii_2 (2026-12-28): see give_times_back
     for p in PASSES:
-        args = POSITIONAL[p](a.gen) if p in POSITIONAL else ['--gen', a.gen]
+        args = POSITIONAL[p](a.gen) if p in POSITIONAL else ['--gen', a.gen] + p.split()[1:]
         if args is None:  # a pass that is not for this tree
             continue
         r = subprocess.run([sys.executable, os.path.join(TOOLS, p.split()[0])] + args)
         if r.returncode != 0:
+            give_times_back(snap)
             sys.exit('post_codegen_switch: %s failed (%d)' % (p, r.returncode))
+    print('post_codegen_switch: %d files written to the same content got their old times back' % give_times_back(snap))
     # The generated pch must have every pass's definitions (a pass that rewrote the code without its macro breaks the
     # build only much later).
     pchs = [f for f in os.listdir(a.gen) if f.endswith('_pch.h')]
