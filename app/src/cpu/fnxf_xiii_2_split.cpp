@@ -1298,4 +1298,60 @@ extern "C" REX_FUNC(sub_828A2A88) {  // (heap, block)
   else
     __imp__sub_828A2A88(ctx, base);
 }
+// The game's pools of blocks it can move (textures and render targets: the heaps with the tables 8215DD40 and 8215DE70). Each block has a list of its
+// owners, who are told its new address (828A3C98), and its entries come from lists of all threads. Seen in FNXF XIII (2027-01-01), whose pools are the
+// same: a job of the drawing gave a block back and became the owner of another on its copy of those lists, which was old where a block had been given
+// out again since the split; it put the first window's out of order, and the next move called an owner that was none. Every function here takes the
+// pool's own lock: on the first window.
+enum class Brings { kNothing, kOwner, kBlock, kPart };  // what it gives back, which the drawing's copy needs as it is
+void BringMovable(uint8_t *base, uint32_t info, uint32_t size, int depth) {
+  const uint8_t *const real = rex::split::Real(base);
+  BringBlock(base, info, size);
+  if (depth == 0 || !rex::split::Private(info) || !rex::split::Private(info + size - 1))
+    return;
+  // (the block it is a part of: by its table, at + 0 or + 4)
+  for (const uint32_t at : {40u, 44u, 48u}) {
+    const uint32_t other = Word(real, info + at);
+    if ((other & 3) || other == info || other == info + 4 || !rex::split::Private(other))
+      continue;
+    const uint32_t table = Word(real, other);
+    if (table == 0x8215DD28u)
+      BringMovable(base, other, 80, depth - 1);
+    else if (table == 0x8215DCF4u)
+      BringMovable(base, other - 4, 80, depth - 1);
+  }
+}
+void Movable(PPCFunc *function, PPCContext &ctx, uint8_t *base, Brings brings) {
+  if (!rex::split::Second(base)) {
+    function(ctx, base);
+    return;
+  }
+  OnFirst(function, ctx, base);
+  const uint32_t given = ctx.r3.u32;
+  if (!given || brings == Brings::kNothing)
+    return;
+  if (brings == Brings::kOwner)
+    BringBlock(base, given, 20);
+  else
+    BringMovable(base, given - 4, brings == Brings::kPart ? 60 : 80, 2);
+}
+#define FNXF_SPLIT_MOVABLE(addr, brings)  \
+  REX_EXTERN(__imp__sub_##addr);          \
+  extern "C" REX_FUNC(sub_##addr) { Movable(__imp__sub_##addr, ctx, base, Brings::brings); }
+FNXF_SPLIT_MOVABLE(828A4160, kNothing)
+FNXF_SPLIT_MOVABLE(828A41F0, kNothing)
+FNXF_SPLIT_MOVABLE(828A4398, kNothing)
+FNXF_SPLIT_MOVABLE(828A4550, kNothing)
+FNXF_SPLIT_MOVABLE(828A4990, kNothing)
+FNXF_SPLIT_MOVABLE(828A5760, kNothing)
+FNXF_SPLIT_MOVABLE(828A56E8, kNothing)
+FNXF_SPLIT_MOVABLE(828A5678, kNothing)
+FNXF_SPLIT_MOVABLE(828A5F60, kNothing)
+FNXF_SPLIT_MOVABLE(828A61F8, kNothing)
+FNXF_SPLIT_MOVABLE(828A62E0, kNothing)
+FNXF_SPLIT_MOVABLE(828A4468, kOwner)
+FNXF_SPLIT_MOVABLE(828A4270, kBlock)
+FNXF_SPLIT_MOVABLE(828A5B80, kBlock)
+FNXF_SPLIT_MOVABLE(828A6840, kBlock)
+FNXF_SPLIT_MOVABLE(828A6468, kPart)
 #endif
